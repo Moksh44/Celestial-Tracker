@@ -18,6 +18,7 @@ export const CYGX1 = {
 const RS_KM = 2.9532 * CYGX1.massSun; // Schwarzschild radius in km
 const START_DIST = 70;   // in Schwarzschild radii, camera eases in from here
 const REST_DIST = 26;
+const DISK_OUT = 14;
 const VIEW_POLAR_DEG = 82;
 const VIEW_AZIMUTH = 0.6;
 const ENTRY_ZOOM_SECONDS = 3.6;
@@ -294,7 +295,7 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
       uTanHalf: { value: Math.tan((52 * Math.PI) / 360) },
       uTime: { value: 0 },
       uDiskIn: { value: diskIn },
-      uDiskOut: { value: 15 },
+      uDiskOut: { value: DISK_OUT },
       uTemp: { value: temperature },
       uBright: { value: 0.55 },
       uStars: { value: 1.7 },
@@ -340,6 +341,16 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     baseDpr = getLowTier() ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     resScale = getLowTier() ? 0.6 : 1;
   }
+  
+  function getRestDist() {
+  const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+  if (aspect >= 1) return REST_DIST;
+  const visibleDiskRadius = DISK_OUT * 0.9;
+  const tanHalfFov = Math.tan((52 * Math.PI) / 360);
+  const fitDist = visibleDiskRadius / (aspect * tanHalfFov);
+
+  return Math.min(85, Math.max(REST_DIST, fitDist));
+}
 
   function beginSky(observerPos) {
     const src = window.starFieldMesh;
@@ -492,10 +503,13 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     controls.update();
     controls.enableDamping = prevDamp;
 
+    const restDist = getRestDist();
+    const startDist = Math.min(130, Math.max(START_DIST, restDist * 2.1));
+
     const polar = THREE.MathUtils.degToRad(VIEW_POLAR_DEG);
-    viewCam.position.setFromSphericalCoords(START_DIST, polar, VIEW_AZIMUTH);
+    viewCam.position.setFromSphericalCoords(startDist, polar, VIEW_AZIMUTH);
     viewCam.lookAt(0, 0, 0);
-    startZoom(START_DIST, REST_DIST, ENTRY_ZOOM_SECONDS);
+    startZoom(startDist, restDist, ENTRY_ZOOM_SECONDS);
 
     const ZERO = new THREE.Vector3();
     const UP = new THREE.Vector3(0, 1, 0);
