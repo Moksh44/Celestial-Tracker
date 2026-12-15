@@ -319,7 +319,7 @@ let pointerDownY = 0;
 let isInDeepSpace = false;
 let deepObject = null;
 let blackHoleActive = null;
-let bhPrepTimer = null;
+let bhDipTimer = null;
 let bhSwapTimer = null;
 let deepSpaceCamPos = new THREE.Vector3();
 let deepSpaceCamTarget = new THREE.Vector3();
@@ -554,14 +554,31 @@ function enterBlackHoleMode() {
   const dashboard = document.getElementById('inspect-dashboard');
   if (dashboard) dashboard.style.display = 'none';
 
-  bhPrepTimer = setTimeout(() => blackHole.prepare(toPos), 400);
+  blackHole.queueWarmup(toPos);
+
+  canvas.style.transition = 'opacity 0.6s ease-in';
+  bhDipTimer = setTimeout(() => {
+    if (deepObject === 'cygx1') canvas.style.opacity = '0';
+  }, 1500);
+
   bhSwapTimer = setTimeout(() => {
     if (deepObject !== 'cygx1') return;
+
+    camera.position.copy(toPos);
+    controls.target.copy(CYGX1_POS);
+    animT = 1;
+
     if (blackHole.enter(dir)) {
       blackHoleActive = true;
       controls.enabled = false;
     }
-  }, 3000);
+    canvas.style.transition = 'opacity 1.1s ease-out';
+    canvas.style.opacity = '1';
+  }, 2150);
+}
+
+function getBhObserverPos() {
+  return CYGX1_POS.clone().normalize().multiplyScalar(CYGX1_POS.length() - 1000);
 }
 
 // Exit Deep Space Mode
@@ -576,7 +593,9 @@ function exitDeepSpaceMode() {
   
   isInDeepSpace = false;
 
-  clearTimeout(bhPrepTimer);
+  clearTimeout(bhDipTimer);
+  canvas.style.transition = '';
+  canvas.style.opacity = '';
   clearTimeout(bhSwapTimer);
   if (blackHoleActive) {
     blackHole.exit();
@@ -3085,6 +3104,7 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = clock.getDelta();
   checkRuntimePerformance(dt);
+  blackHole.warmupStep();
 
   if (blackHoleActive) {
     blackHole.update(dt);
@@ -3903,6 +3923,7 @@ if (deepSpaceBtn) {
 
   deepSpaceBtn.addEventListener('click', (e) => {
     pulsarMarkerEnabled = !pulsarMarkerEnabled;
+    if (pulsarMarkerEnabled) setTimeout(() => blackHole.queueWarmup(getBhObserverPos()), 700);
       
     if (pulsarMarkerEnabled) {
       deepSpaceBtn.classList.add('active');

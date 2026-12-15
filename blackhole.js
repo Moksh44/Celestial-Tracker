@@ -18,6 +18,10 @@ export const CYGX1 = {
 const RS_KM = 2.9532 * CYGX1.massSun; // Schwarzschild radius in km
 const START_DIST = 70;   // in Schwarzschild radii, camera eases in from here
 const REST_DIST = 26;
+const VIEW_POLAR_DEG = 82;
+const VIEW_AZIMUTH = 0.6;
+const ENTRY_ZOOM_SECONDS = 3.6;
+const REVEAL_SECONDS = 2.2;
 const TEMPERATURE = 17000; // K, false-colour disc. ~6800 = golden/amber, ~9500 = gold-white, 17000 = blue-white
 
 /* shaders */
@@ -259,7 +263,7 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
   let height = window.innerHeight;
   let baseDpr = Math.min(window.devicePixelRatio || 1, 2);
   let simTime = 0;
-  let targetDist = null;
+  let zoom = null;
   let accDt = 0;
   let frames = 0;
   let warm = 0;
@@ -323,16 +327,25 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
   controls.minPolarAngle = 0.03;
   controls.maxPolarAngle = Math.PI - 0.03;
   controls.enabled = false;
-  controls.addEventListener('start', () => { targetDist = null; });
+  controls.addEventListener('start', () => { zoom = null; });
 
   let cubeRT = null;
-  function buildSky(observerPos) {
+  let warmBuild = null;
+  let warmStage = -1;
+  let warmGap = 0;
+  let compileDone = false;
+
+  function configureQuality() {
+    baseDpr = getLowTier() ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    resScale = getLowTier() ? 0.6 : 1;
+  }
+
+  function beginSky(observerPos) {
     const src = window.starFieldMesh;
-    if (!src) return false;
-    if (cubeRT) cubeRT.dispose();
+    if (!src) return null;
 
     const size = getLowTier() ? 1024 : 2048;
-    cubeRT = new THREE.WebGLCubeRenderTarget(size, {
+    const rt = new THREE.WebGLCubeRenderTarget(size, {
       type: THREE.HalfFloatType,
       generateMipmaps: true,
       minFilter: THREE.LinearMipmapLinearFilter,
@@ -369,18 +382,33 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     s.background = new THREE.Color(0x000000);
     s.add(pts);
 
-    const cc = new THREE.CubeCamera(0.1, 1e7, cubeRT);
+    const cc = new THREE.CubeCamera(0.1, 1e7, rt);
     cc.position.copy(observerPos);
     cc.updateMatrixWorld(true);
+
+    if (renderer.initRenderTarget) renderer.initRenderTarget(rt);
+
+    return { rt, cc, scene: s, mat: starMat };
+  }
+
+  function renderSkyFace(bd, i) {
+    const prevRT = renderer.getRenderTarget();
     const prevTone = renderer.toneMapping;
     renderer.toneMapping = THREE.NoToneMapping;
-    cc.update(renderer, s);
+    bd.rt.texture.generateMipmaps = (i === 5);
+    renderer.setRenderTarget(bd.rt, i);
+    renderer.render(bd.scene, bd.cc.children[i]);
+    renderer.setRenderTarget(prevRT);
     renderer.toneMapping = prevTone;
+  }
 
-    g.dispose();
-    starMat.dispose();
+  function finishSky(bd) {
+    const old = cubeRT;
+    cubeRT = bd.rt;
     material.uniforms.uSky.value = cubeRT.texture;
-    return true;
+    if (old) old.dispose();
+    // geometry intentionally NOT disposed: it shares GPU buffers with the main star field
+    bd.mat.dispose();
   }
 
   function applySize() {
@@ -392,10 +420,7 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     viewCam.updateProjectionMatrix();
   }
 
-  function prepare(observerPos) {
-    if (prepared) return;
-    if (observerPos) observer.copy(observerPos);
-    if (!buildSky(observer)) return;
+  function warmRender() {
     const tone = renderer.toneMapping;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     material.uniforms.uCamPos.value.set(0, REST_DIST, 0.1);
@@ -403,7 +428,50 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     composer.render(0);
     composer.renderToScreen = true;
     renderer.toneMapping = tone;
-    prepared = true;
+  }
+
+  function queueWarmup(observerPos) {
+    if (prepared || warmStage >= 0) return;
+    if (observerPos) observer.copy(observerPos);
+    warmStage = 0;
+    warmGap = 0;
+  }
+
+  function warmupStep(force = false) {
+    if (prepared || active || warmStage < 0 || warmStage >= 9) return;
+    if (!force && warmGap-- > 0) return;
+    warmGap = 2;
+
+    if (warmStage === 0) {
+      compileDone = !renderer.compileAsync;
+      if (renderer.compileAsync) {
+        renderer.compileAsync(bhScene, bhCamOrtho).then(() => { compileDone = true; }, () => { compileDone = true; });
+      }
+      warmStage = 1;
+    } else if (warmStage === 1) {
+      configureQuality();
+      warmBuild = beginSky(observer);
+      if (!warmBuild) { warmStage = -1; return; }
+      warmStage = 2;
+    } else if (warmStage <= 7) {
+      renderSkyFace(warmBuild, warmStage - 2);
+      warmStage++;
+    } else if (warmStage === 8) {
+      if (!compileDone && !force) return;
+      finishSky(warmBuild);
+      warmBuild = null;
+      applySize();
+      warmRender();
+      prepared = true;
+      warmStage = 9;
+    }
+  }
+
+  function prepare(observerPos) {
+    if (prepared) return;
+    if (observerPos) observer.copy(observerPos);
+    if (warmStage < 0) { warmStage = 0; warmGap = 0; }
+    for (let guard = 0; guard < 20 && !prepared && warmStage >= 0; guard++) warmupStep(true);
   }
 
   function enter(dirWorld) {
@@ -415,32 +483,42 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
 
-    const polar = (CYGX1.inclinationDeg * Math.PI) / 180;
-    viewCam.position.setFromSphericalCoords(START_DIST, polar, 0.6);
+    configureQuality();
+    applySize();
+
+    const prevDamp = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = prevDamp;
+
+    const polar = THREE.MathUtils.degToRad(VIEW_POLAR_DEG);
+    viewCam.position.setFromSphericalCoords(START_DIST, polar, VIEW_AZIMUTH);
     viewCam.lookAt(0, 0, 0);
-    targetDist = REST_DIST;
+    startZoom(START_DIST, REST_DIST, ENTRY_ZOOM_SECONDS);
 
     const ZERO = new THREE.Vector3();
     const UP = new THREE.Vector3(0, 1, 0);
     const mBH = new THREE.Matrix4().lookAt(viewCam.position, ZERO, UP);
     const mWorld = new THREE.Matrix4().lookAt(ZERO, dirWorld.clone().normalize(), UP);
     skyRot.setFromMatrix4(mWorld.multiply(mBH.transpose()));
-    reveal = 0;
+    reveal = 1;
 
-    baseDpr = getLowTier() ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-    resScale = getLowTier() ? 0.6 : 1;
-    applySize();
     controls.enabled = true;
     simTime = 0;
-    warm = 60;
+    warm = 24;
     accDt = 0;
     frames = 0;
     active = true;
     return true;
   }
 
+    function startZoom(from, to, dur) {
+    zoom = { from, to, t: 0, dur };
+  }
+
   function exit() {
     active = false;
+    zoom = null;
     controls.enabled = false;
     if (savedTone !== null) {
       renderer.toneMapping = savedTone;
@@ -449,22 +527,24 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     }
   }
 
-  function update(dt) {
+    function update(rawDt) {
     if (!active) return;
+    const dt = Math.min(rawDt, 1 / 30);
     const u = material.uniforms;
     const lowTier = getLowTier();
     u.uSteps.value = lowTier ? 190 : 260;
 
-    if (targetDist !== null) {
-      const d = viewCam.position.length();
-      const nd = d + (targetDist - d) * (1 - Math.exp(-dt * 1.1));
-      viewCam.position.setLength(nd);
-      if (Math.abs(nd - targetDist) < 0.02) targetDist = null;
+        if (zoom) {
+      zoom.t = Math.min(1, zoom.t + dt / zoom.dur);
+      const s = zoom.t;
+      const k = s * s * s * (s * (s * 6 - 15) + 10);
+      viewCam.position.setLength(zoom.from * Math.pow(zoom.to / zoom.from, k));
+      if (zoom.t >= 1) zoom = null;
     }
     controls.update(dt);
 
     simTime += dt * 2.5;
-    reveal = Math.min(1, reveal + dt / 1.8);
+    reveal = Math.min(1, reveal + dt / REVEAL_SECONDS);
     u.uReveal.value = reveal * reveal * (3 - 2 * reveal);
     viewCam.updateMatrixWorld();
     camRot.setFromMatrix4(viewCam.matrixWorld);
@@ -476,7 +556,7 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     u.uCamPos.value.copy(viewCam.position);
 
     if (warm > 0) { warm--; return; }
-    accDt += dt;
+    accDt += Math.min(rawDt, 0.1);
     frames++;
     if (accDt > 1.0) {
       const avg = accDt / frames;
@@ -521,12 +601,13 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     material.dispose();
     quad.geometry.dispose();
     if (cubeRT) cubeRT.dispose();
+        if (warmBuild) { warmBuild.rt.dispose(); warmBuild.mat.dispose(); warmBuild = null; }
     composer.dispose();
   }
 
   return {
-    prepare, enter, exit, update, render, resize, telemetry, dispose,
+    prepare, queueWarmup, warmupStep, enter, exit, update, render, resize, telemetry, dispose,
     get isActive() { return active; },
-    setDistance(d) { targetDist = d; },
+        setDistance(d) { startZoom(viewCam.position.length(), d, 1.2); },
   };
 }
