@@ -21,7 +21,7 @@ const REST_DIST = 26;
 const VIEW_POLAR_DEG = 82;
 const VIEW_AZIMUTH = 0.6;
 const ENTRY_ZOOM_SECONDS = 3.6;
-const REVEAL_SECONDS = 2.2;
+const REVEAL_SECONDS = 1;
 const TEMPERATURE = 17000; // K, false-colour disc. ~6800 = golden/amber, ~9500 = gold-white, 17000 = blue-white
 
 /* shaders */
@@ -268,6 +268,7 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
   let frames = 0;
   let warm = 0;
   let reveal = 0;
+  let fov = 1;
   const observer = new THREE.Vector3();
   let savedTone = null;
   let savedExposure = 1;
@@ -501,7 +502,12 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     const mBH = new THREE.Matrix4().lookAt(viewCam.position, ZERO, UP);
     const mWorld = new THREE.Matrix4().lookAt(ZERO, dirWorld.clone().normalize(), UP);
     skyRot.setFromMatrix4(mWorld.multiply(mBH.transpose()));
-    reveal = 1;
+    reveal = 0;
+    fov = 0;
+    viewCam.fov = 45;
+    viewCam.updateProjectionMatrix();
+    material.uniforms.uTanHalf.value = Math.tan((45 * Math.PI) / 360);
+    material.uniforms.uReveal.value = 0;
 
     controls.enabled = true;
     simTime = 0;
@@ -534,13 +540,20 @@ export function createBlackHole({ renderer, canvas, getLowTier = () => false }) 
     const lowTier = getLowTier();
     u.uSteps.value = lowTier ? 190 : 260;
 
-        if (zoom) {
-      zoom.t = Math.min(1, zoom.t + dt / zoom.dur);
-      const s = zoom.t;
-      const k = s * s * s * (s * (s * 6 - 15) + 10);
-      viewCam.position.setLength(zoom.from * Math.pow(zoom.to / zoom.from, k));
-      if (zoom.t >= 1) zoom = null;
-    }
+      if (zoom) {
+        zoom.t = Math.min(1, zoom.t + dt / zoom.dur);
+        const s = zoom.t;
+        const k = s * s * s * (s * (s * 6 - 15) + 10);
+        viewCam.position.setLength(zoom.from * Math.pow(zoom.to / zoom.from, k));
+        if (zoom.t >= 1) zoom = null;
+      }
+
+      if (fov < 1) {
+        fov = Math.min(1, fov + dt / ENTRY_ZOOM_SECONDS);
+        const fk = fov * fov * (3 - 2 * fov);
+        viewCam.fov = 45 + (52 - 45) * fk;
+        viewCam.updateProjectionMatrix();
+      }
     controls.update(dt);
 
     simTime += dt * 2.5;

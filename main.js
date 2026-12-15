@@ -319,7 +319,6 @@ let pointerDownY = 0;
 let isInDeepSpace = false;
 let deepObject = null;
 let blackHoleActive = null;
-let bhDipTimer = null;
 let bhSwapTimer = null;
 let deepSpaceCamPos = new THREE.Vector3();
 let deepSpaceCamTarget = new THREE.Vector3();
@@ -336,6 +335,9 @@ let pinnedBodies = [];
 const HUD_MAX = 3;
 let deepSpaceEntryTime = null;
 let pulsarCountInterval = null;
+let pulsarShowTimer = null;
+let bhEntryTime = null;
+let bhOrbitInterval = null;
 const prevCamPos = new THREE.Vector3();
 const prevTarget = new THREE.Vector3();
 
@@ -519,7 +521,7 @@ function enterDeepSpaceMode() {
 }
 
 function enterBlackHoleMode() {
-  transitionDuration = 2.8;
+  transitionDuration = 1.8;
 
   const dsBtn = document.getElementById('btn-deep-space-toggle');
   if (dsBtn) dsBtn.style.display = 'none';
@@ -542,6 +544,7 @@ function enterBlackHoleMode() {
 
   controls.target.copy(CYGX1_POS);
   controls.enablePan = false;
+  controls.enabled = false;
 
   const exitBtn = document.getElementById('exit-inspect');
   if (exitBtn) exitBtn.style.display = 'flex';
@@ -556,11 +559,6 @@ function enterBlackHoleMode() {
 
   blackHole.queueWarmup(toPos);
 
-  canvas.style.transition = 'opacity 0.6s ease-in';
-  bhDipTimer = setTimeout(() => {
-    if (deepObject === 'cygx1') canvas.style.opacity = '0';
-  }, 1500);
-
   bhSwapTimer = setTimeout(() => {
     if (deepObject !== 'cygx1') return;
 
@@ -571,9 +569,10 @@ function enterBlackHoleMode() {
     if (blackHole.enter(dir)) {
       blackHoleActive = true;
       controls.enabled = false;
+      setTimeout(() => {
+        if (blackHoleActive) showBlackHoleInfo();
+      }, 600);
     }
-    canvas.style.transition = 'opacity 1.1s ease-out';
-    canvas.style.opacity = '1';
   }, 2150);
 }
 
@@ -593,15 +592,12 @@ function exitDeepSpaceMode() {
   
   isInDeepSpace = false;
 
-  clearTimeout(bhDipTimer);
-  canvas.style.transition = '';
-  canvas.style.opacity = '';
   clearTimeout(bhSwapTimer);
   if (blackHoleActive) {
     blackHole.exit();
     blackHoleActive = false;
-    controls.enabled = true;
   }
+  controls.enabled = true;
   deepObject = null;
 
   if (neutronStarCore) neutronStarCore.visible = false;
@@ -644,6 +640,7 @@ function exitDeepSpaceMode() {
   pulsarMarkerEnabled = true;
   
   hidePulsarInfo();
+  hideBlackHoleInfo();
 }
 
 // Fade solar system elements
@@ -822,40 +819,90 @@ function fetchNextEvent(name) {
 }
 
 // Pulsar Info Panel
-
 function showPulsarInfo() {
-
   if (pulsarCountInterval) {
     clearInterval(pulsarCountInterval);
     pulsarCountInterval = null;
   }
+  clearTimeout(pulsarShowTimer);
 
   deepSpaceEntryTime = Date.now();
-  
+
   const countEl = document.getElementById('pulsar-pulse-count');
   if (countEl) countEl.textContent = '0';
 
+  pulsarShowTimer = setTimeout(() => {
+    if (!isInDeepSpace || deepObject !== 'vela' || !uiVisible) return;
+    const panel = document.getElementById('pulsar-info-panel');
+    if (panel) {
+      panel.style.display = 'flex';
+      requestAnimationFrame(() => panel.classList.add('visible'));
+    }
+  }, 2600);
+
   pulsarCountInterval = setInterval(() => {
     if (!deepSpaceEntryTime) return;
-    
-    const elapsed = Date.now() - deepSpaceEntryTime;      
-    
-    const count = Math.floor(elapsed / 89.33);           
-    
+    const elapsed = Date.now() - deepSpaceEntryTime;
+    const count = Math.floor(elapsed / 89.33);
     const countEl = document.getElementById('pulsar-pulse-count');
     if (countEl) countEl.textContent = count.toLocaleString();
   }, 250);
 }
 
 function hidePulsarInfo() {
+  clearTimeout(pulsarShowTimer);
+  pulsarShowTimer = null;
+
   const panel = document.getElementById('pulsar-info-panel');
-  if (panel) panel.style.display = 'none';
+  if (panel) {
+    panel.classList.remove('visible');
+    panel.style.display = 'none';
+  }
 
   if (pulsarCountInterval) {
     clearInterval(pulsarCountInterval);
     pulsarCountInterval = null;
   }
   deepSpaceEntryTime = null;
+}
+
+function showBlackHoleInfo() {
+  if (bhOrbitInterval) {
+    clearInterval(bhOrbitInterval);
+    bhOrbitInterval = null;
+  }
+
+  bhEntryTime = Date.now();
+  const countEl = document.getElementById('bh-orbit-count');
+  if (countEl) countEl.textContent = '0';
+
+  const panel = document.getElementById('bh-info-panel');
+  if (panel && uiVisible) {
+    panel.style.display = 'flex';
+    requestAnimationFrame(() => panel.classList.add('visible'));
+  }
+
+  // Cygnus X-1 ISCO orbital frequency (~468.2 orbits/sec)
+  bhOrbitInterval = setInterval(() => {
+    if (!bhEntryTime) return;
+    const elapsedSec = (Date.now() - bhEntryTime) / 1000;
+    const orbits = Math.floor(elapsedSec * 468.2);
+    if (countEl) countEl.textContent = orbits.toLocaleString();
+  }, 100);
+}
+
+function hideBlackHoleInfo() {
+  const panel = document.getElementById('bh-info-panel');
+  if (panel) {
+    panel.classList.remove('visible');
+    panel.style.display = 'none';
+  }
+
+  if (bhOrbitInterval) {
+    clearInterval(bhOrbitInterval);
+    bhOrbitInterval = null;
+  }
+  bhEntryTime = null;
 }
 
 function formatDMS(decimalDegrees, isLatitude = false) {
@@ -1462,7 +1509,14 @@ function setUIVisible(visible) {
 
   const pulsarPanel = document.getElementById('pulsar-info-panel');
   if (pulsarPanel && isInDeepSpace && deepObject === 'vela') {
-    pulsarPanel.style.display = visible ? 'block' : 'none';
+    pulsarPanel.style.display = visible ? 'flex' : 'none';
+    pulsarPanel.classList.toggle('visible', visible);
+  }
+
+  const bhPanel = document.getElementById('bh-info-panel');
+  if (bhPanel && isInDeepSpace && deepObject === 'cygx1') {
+    bhPanel.style.display = visible ? 'flex' : 'none';
+    bhPanel.classList.toggle('visible', visible);
   }
 
   const uiBtn = document.getElementById('btn-toggle-ui');
@@ -3069,6 +3123,16 @@ canvas.addEventListener('pointerup', (event) => {
   raycaster.setFromCamera(mouse, camera);
 
   if (isInDeepSpace) {
+    if (blackHoleActive) {
+      const bhPanel = document.getElementById('bh-info-panel');
+      if (bhPanel) {
+        const isShown = bhPanel.style.display === 'flex';
+        bhPanel.style.display = isShown ? 'none' : 'flex';
+        bhPanel.classList.toggle('visible', !isShown);
+      }
+      return;
+    }
+    
     if (neutronStarCore && neutronStarCore.visible) {
       const hits = raycaster.intersectObject(neutronStarCore);
       if (hits.length > 0) {

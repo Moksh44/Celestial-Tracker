@@ -1001,18 +1001,23 @@ background: rgba(232, 232, 232, 0.02);
   position: fixed;
   bottom: clamp(40px, 15vh, 80px);
   right: clamp(12px, 3vw, 30px);
-  display: flex;
+  display: none;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   z-index: 1000;
   pointer-events: none;
   font-family: var(--font-mono);
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+
+#pulsar-info-panel.visible {
+  opacity: 1;
 }
 
 .pulsar-hud-title-group {
-  text-align: right;
+  text-align: center;
   margin-bottom: 25px;
-  padding-right: 5px;
 }
 
 .pulsar-hud-main-title {
@@ -1035,8 +1040,7 @@ background: rgba(232, 232, 232, 0.02);
   display: flex;
   flex-direction: column;
   gap: 14px;
-  align-items: center; 
-  padding-right: 10px;
+  align-items: center;
 }
 
 .hud-dial-group {
@@ -1108,6 +1112,128 @@ background: rgba(232, 232, 232, 0.02);
   background: radial-gradient(circle, #ffd08a 0%, #ff7a1a 50%, transparent 100%) !important;
   box-shadow: 0 0 12px #ff9a3c, 0 0 20px #ff5a00 !important;
   animation: pulsarPulse 1.5s ease-in-out infinite;
+}
+
+/* Cygnus X-1 Info Panel (Floating Horizon Hairline) */
+#bh-info-panel {
+  position: fixed;
+  bottom: clamp(16px, 2.5vh, 26px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  z-index: 1000;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+
+#bh-info-panel.visible {
+  opacity: 1;
+}
+
+.bh-hud-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+  white-space: nowrap;
+}
+
+.bh-hud-title {
+  color: #ffffff;
+  font-weight: bold;
+  font-size: clamp(11px, 1.5vw, 14px);
+  letter-spacing: 3.5px;
+  text-transform: uppercase;
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.25);
+}
+
+.bh-hud-sep {
+  color: rgba(232, 232, 232, 0.3);
+  font-size: 11px;
+}
+
+.bh-hud-sub {
+  color: rgba(232, 232, 232, 0.45);
+  font-size: clamp(9px, 1.1vw, 11px);
+  letter-spacing: 2px;
+}
+
+.bh-hud-hairline {
+  width: min(560px, 86vw);
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(232, 232, 232, 0.35) 20%,
+    rgba(232, 232, 232, 0.35) 80%,
+    transparent 100%
+  );
+  margin-bottom: 10px;
+}
+
+.bh-hud-stats {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bh-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 clamp(10px, 1.8vw, 20px);
+  position: relative;
+}
+
+.bh-stat + .bh-stat::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 15%;
+  height: 70%;
+  width: 1px;
+  background: rgba(232, 232, 232, 0.16);
+}
+
+.bh-stat-label {
+  color: rgba(232, 232, 232, 0.42);
+  font-size: clamp(8px, 0.9vw, 9.5px);
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  margin-bottom: 3px;
+  white-space: nowrap;
+}
+
+.bh-stat-value {
+  color: #ffffff;
+  font-size: clamp(11px, 1.3vw, 13px);
+  font-weight: bold;
+  letter-spacing: 0.8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bh-stat-unit {
+  color: rgba(232, 232, 232, 0.45);
+  font-size: 0.82em;
+  font-weight: normal;
+  margin-left: 3px;
+}
+
+.bh-stat-live .bh-stat-value {
+  min-width: 7ch;
+  text-align: center;
+}
+
+/* Lift strip above LIVE widget & Deep Space label on narrow/tablet screens */
+@media (max-width: 960px) {
+  #bh-info-panel {
+    bottom: 56px;
+  }
 }
 
 :fullscreen #btn-toggle-ui,
@@ -1465,5 +1591,60 @@ background: rgba(232, 232, 232, 0.02);
 
   .loading-window {
     width: 85vw !important;
+  }
+  
+  #bh-info-panel {
+    bottom: 54px;
+    width: 92vw;
+  }
+
+  .bh-hud-header {
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .bh-hud-title {
+    font-size: 11px;
+    letter-spacing: 2px;
+  }
+
+  .bh-hud-sub {
+    font-size: 8.5px;
+    letter-spacing: 1.2px;
+  }
+
+  .bh-hud-hairline {
+    width: 100%;
+    margin-bottom: 8px;
+  }
+
+  .bh-hud-stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    row-gap: 8px;
+    width: 100%;
+  }
+
+  .bh-stat {
+    padding: 0 4px;
+  }
+
+  .bh-stat + .bh-stat::before {
+    display: none;
+  }
+
+  .bh-stat-live {
+    grid-column: 1 / -1;
+    padding-top: 6px;
+    border-top: 1px solid rgba(232, 232, 232, 0.12);
+  }
+
+  .bh-stat-label {
+    font-size: 7.5px;
+    letter-spacing: 1px;
+  }
+
+  .bh-stat-value {
+    font-size: 10px;
   }
 }

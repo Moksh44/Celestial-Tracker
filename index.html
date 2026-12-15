@@ -245,9 +245,9 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://esm.sh/three@0.160.0",
-        "three/": "https://esm.sh/three@0.160.0/",
-        "three/addons/": "https://esm.sh/three@0.160.0/examples/jsm/"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/": "https://cdn.jsdelivr.net/npm/three@0.160.0/",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
       }
     }
   </script>
@@ -333,6 +333,40 @@
         </div>
       </div>
 
+    </div>
+  </div>
+  
+  <!-- Black Hole Info Panel -->
+  <div id="bh-info-panel">
+    <div class="bh-hud-header">
+      <span class="bh-hud-title">CYGNUS X-1</span>
+      <span class="bh-hud-sep">·</span>
+      <span class="bh-hud-sub">HDE 226868</span>
+    </div>
+
+    <div class="bh-hud-hairline"></div>
+
+    <div class="bh-hud-stats">
+      <div class="bh-stat">
+        <span class="bh-stat-label">MASS</span>
+        <span class="bh-stat-value">21.2<span class="bh-stat-unit">M☉</span></span>
+      </div>
+      <div class="bh-stat">
+        <span class="bh-stat-label">DISTANCE</span>
+        <span class="bh-stat-value">7,200<span class="bh-stat-unit">ly</span></span>
+      </div>
+      <div class="bh-stat">
+        <span class="bh-stat-label">SPIN</span>
+        <span class="bh-stat-value">0.97</span>
+      </div>
+      <div class="bh-stat">
+        <span class="bh-stat-label">HORIZON</span>
+        <span class="bh-stat-value">62.6<span class="bh-stat-unit">km</span></span>
+      </div>
+      <div class="bh-stat bh-stat-live">
+        <span class="bh-stat-label">DISK ORBITS</span>
+        <span class="bh-stat-value" id="bh-orbit-count">0</span>
+      </div>
     </div>
   </div>
 
