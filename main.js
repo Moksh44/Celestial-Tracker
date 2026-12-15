@@ -12,7 +12,7 @@ const progressBarContainer = document.querySelector('.loading-bar-container');
 
 const mutedTextColor = 'rgba(232, 232, 232, 0.55)';
 
-let isDownloadingAssets = true;
+let isDownloadingAssets = true; 
 
 THREE.DefaultLoadingManager.onProgress = function (url, itemsLoaded, itemsTotal) {
   if (progressBar && isDownloadingAssets) {
