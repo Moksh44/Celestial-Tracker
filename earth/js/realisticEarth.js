@@ -12,7 +12,7 @@
  * frame. Camera and Sun are converted into it every frame.
  */
 import * as THREE from 'three';
-import * as SH from './shaders.js';
+import * as SH from './shaders.js'; 
 import { createDetail } from './tiles.js';
 
 const EARTH_RADIUS_KM = 6371.0088;
