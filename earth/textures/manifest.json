@@ -1,0 +1,72 @@
+{
+  "earth_day.jpg": {
+    "file": "earth_day.jpg",
+    "source": "Wikimedia Commons (SSS 8k)",
+    "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Solarsystemscope_texture_8k_earth_daymap.jpg",
+    "native_size": [
+      8192,
+      4096
+    ],
+    "size": [
+      4096,
+      2048
+    ],
+    "bytes": 937968
+  },
+  "earth_night.jpg": {
+    "file": "earth_night.jpg",
+    "source": "Wikimedia Commons (SSS 8k)",
+    "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Solarsystemscope_texture_8k_earth_nightmap.jpg",
+    "native_size": [
+      8192,
+      4096
+    ],
+    "size": [
+      4096,
+      2048
+    ],
+    "bytes": 904237
+  },
+  "earth_clouds.jpg": {
+    "file": "earth_clouds.jpg",
+    "source": "Wikimedia Commons (SSS 8k)",
+    "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Solarsystemscope_texture_8k_earth_clouds.jpg",
+    "native_size": [
+      8192,
+      4096
+    ],
+    "size": [
+      4096,
+      2048
+    ],
+    "bytes": 2602078
+  },
+  "earth_specular.jpg": {
+    "file": "earth_specular.jpg",
+    "source": "Wikimedia Commons (Solar System Scope 8k)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/d/d8/Solarsystemscope_texture_8k_earth_specular_map.tif",
+    "native_size": [
+      8192,
+      4096
+    ],
+    "size": [
+      4096,
+      2048
+    ],
+    "bytes": 577954
+  },
+  "earth_normal.jpg": {
+    "file": "earth_normal.jpg",
+    "source": "Wikimedia Commons (Solar System Scope 8k)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/f/fb/Solarsystemscope_texture_8k_earth_normal_map.tif",
+    "native_size": [
+      8192,
+      4096
+    ],
+    "size": [
+      4096,
+      2048
+    ],
+    "bytes": 637936
+  }
+}

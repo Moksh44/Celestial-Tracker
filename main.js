@@ -4,6 +4,7 @@ import { createBlackHole } from './blackhole.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { attachRealisticEarth } from './earth/js/realisticEarth.js';
 
 const loadingScreen = document.getElementById('loading-screen');
 const progressBar = document.getElementById('loading-progress');
@@ -179,6 +180,12 @@ bloomPass.strength = 1.2;
 bloomPass.radius = 0.5;
 bloomPass.threshold = 0.3;
 
+const _hp = bloomPass.materialHighPassFilter;
+_hp.fragmentShader = _hp.fragmentShader.replace(
+  'float alpha = smoothstep( luminosityThreshold, luminosityThreshold + smoothWidth, v );',
+  'float alpha = smoothstep( luminosityThreshold, luminosityThreshold + smoothWidth, v ) * min( texel.a, 1.0 );');
+_hp.needsUpdate = true;
+
 const composer = new EffectComposer(renderer);
 composer.addPass(renderScene);
 composer.addPass(bloomPass);
@@ -244,6 +251,12 @@ function checkRuntimePerformance(dt) {
 // Earth rotation state
 let earthRotationAngle = 0;
 let earthRotAnchorTime = null;
+
+let earthVisuals = null, earthAutoRotatePaused = false;
+const EARTH_MIN_DIST_R = 1.18, EARTH_TILE_RANGE_R = 2.55; // 1.18 R is about 1,150 km altitude
+const earthAltEl = document.getElementById('info-earth-altitude');
+const earthDetEl = document.getElementById('info-earth-detail');
+let _lastAltUpdate = 0;
 
 const PLANET_SPIN_RATES = {
   mercury: (6.1385025 * Math.PI / 180) / 86400,
@@ -408,11 +421,17 @@ function enterInspect(targetMesh) {
   updatePinButtonState();
 
 
-  _box3.setFromObject(inspectTarget);
-  _box3.getBoundingSphere(tmpSphere);
-  inspectRadius = tmpSphere.radius || 10;
-
-  controls.minDistance = Math.max(tmpSphere.radius * 1.01, 0.5);
+  if (bodyName === 'earth') {
+    inspectRadius = targetMesh.userData.currentVisualScale;
+    controls.minDistance = inspectRadius * EARTH_MIN_DIST_R;
+  } else {
+    _box3.setFromObject(inspectTarget); 
+    _box3.getBoundingSphere(tmpSphere);
+    inspectRadius = tmpSphere.radius || 10;
+    controls.minDistance = Math.max(tmpSphere.radius * 1.01, 0.5);
+    controls.rotateSpeed = 1;
+  }
+  earthAutoRotatePaused = false;
 
   inspectTarget.getWorldPosition(tmpTargetPosW);
   lastTargetPos.copy(tmpTargetPosW);
@@ -444,6 +463,8 @@ function exitInspect() {
 
   controls.autoRotate = false;
   controls.minDistance = 5;
+  controls.rotateSpeed = 1;
+  earthAutoRotatePaused = false;
   setAllOrbitOpacity(1);
 
   document.getElementById('exit-inspect')?.style.setProperty('display', 'none');
@@ -1068,6 +1089,8 @@ function updateDashboardInfo(name, data) {
     document.getElementById('row-progress').style.display = 'none';
     document.getElementById('row-subsolar').style.display = 'none';
     document.getElementById('row-terminator').style.display = 'none';
+    document.getElementById('row-altitude').style.display = 'none';
+    document.getElementById('row-detail').style.display = 'none';
 
     // Change labels to Moon-specific terms
     document.getElementById('label-longitude').textContent = 'Lon';
@@ -1138,6 +1161,8 @@ function updateDashboardInfo(name, data) {
     document.getElementById('row-progress').style.display = 'block';
     document.getElementById('row-subsolar').style.display = 'block';
     document.getElementById('row-terminator').style.display = 'block';
+    document.getElementById('row-altitude').style.display = 'block';
+    document.getElementById('row-detail').style.display = 'block';
 
     // Fill Earth values
     if (data.earth_spin_angle_deg != null) {
@@ -1182,6 +1207,8 @@ function updateDashboardInfo(name, data) {
     document.getElementById('row-progress').style.display = 'none';
     document.getElementById('row-subsolar').style.display = 'none';
     document.getElementById('row-terminator').style.display = 'none';
+    document.getElementById('row-altitude').style.display = 'none';
+    document.getElementById('row-detail').style.display = 'none';
     // Restore standard planet labels
     document.getElementById('label-longitude').textContent = 'Lon';
     document.getElementById('label-velocity').textContent = 'Vel';
@@ -2414,6 +2441,11 @@ async function addBody(name, colorHex, size, extraScale = 1) {
     planetMesh.userData.baseQuat = planetMesh.quaternion.clone();
   
     addPoleLineToPlanet(planetMesh);
+    if (name === 'earth') {
+      attachRealisticEarth(planetMesh, { renderer, isLowTier, lightingMode: currentLightingMode })
+      .then(api => { earthVisuals = api; window.earthVisuals = api; })
+      .catch(err => console.warn('Realistic Earth failed, keeping basic Earth:', err));
+    }
     if (['saturn', 'uranus', 'neptune'].includes(name)) {
 
       const ringConfig = {
@@ -2772,6 +2804,7 @@ function applyLightingMode(modeName) {
   
   const mode = LIGHTING_PRESETS[modeName];
   currentLightingMode = modeName;
+  earthVisuals?.setLightingMode(modeName);
   
   const allMeshes = [...Object.values(planetMeshes)];
   if (moonMesh) allMeshes.push(moonMesh);
@@ -2791,7 +2824,7 @@ function applyLightingMode(modeName) {
 
     allMeshes.forEach(parentMesh => {
       parentMesh.traverse(mesh => {
-        if (mesh.isMesh) {
+        if (mesh.isMesh && !mesh.userData.skipStudioSwap) {
           if (!mesh.userData.standardMat) {
               mesh.userData.standardMat = mesh.material;
           }
@@ -2850,10 +2883,10 @@ async function updateAllTelemetry() {
 
       if (name === 'earth' && data.subsolar) {
         const sunDir = mesh.position.clone().negate().normalize();
-        const sunAzimuth = Math.atan2(sunDir.z, sunDir.x);
+        const sLocal = sunDir.clone().applyQuaternion(mesh.userData.baseQuat.clone().invert());
         const subLon_rad = THREE.MathUtils.degToRad(data.subsolar.longitude);
                 
-        earthRotationAngle = -subLon_rad - sunAzimuth;
+        earthRotationAngle = -subLon_rad - Math.atan2(sLocal.z, sLocal.x);
         earthRotAnchorTime = Date.now();
                 
         if (!mesh.userData.sunWorldDir) mesh.userData.sunWorldDir = new THREE.Vector3();
@@ -3247,6 +3280,14 @@ function animate() {
     setAllOrbitOpacity(t);
   }
 
+  const inspectingEarth = isInspecting && earthVisuals && inspectTarget?.userData?.name === 'earth';
+  if (inspectingEarth) {
+    const dR = camera.position.distanceTo(controls.target) / inspectRadius;
+    controls.rotateSpeed = THREE.MathUtils.clamp(0.34 * (dR - 1), 0.07, 1.0);
+    if (dR < EARTH_TILE_RANGE_R && controls.autoRotate) { controls.autoRotate = false; earthAutoRotatePaused = true; }
+    else if (dR >= EARTH_TILE_RANGE_R && earthAutoRotatePaused) { controls.autoRotate = true; earthAutoRotatePaused = false; }
+  }
+
   controls.update(dt);
   updatePlanetMarkers();
 
@@ -3325,6 +3366,16 @@ function animate() {
     updateRingShadowUniforms('saturn');
     updateRingShadowUniforms('uranus');
     updateRingShadowUniforms('neptune');
+  }
+
+  if (earthVisuals) {
+    earthVisuals.update(camera);
+    const t = performance.now();
+    if (inspectingEarth && t - _lastAltUpdate > 100) {
+      _lastAltUpdate = t;
+      if (earthAltEl) earthAltEl.textContent = Math.round(earthVisuals.getAltitudeKm()).toLocaleString() + ' km';
+      if (earthDetEl) earthDetEl.textContent = earthVisuals.getDetailStatus();
+    }
   }
 
   composer.render();
