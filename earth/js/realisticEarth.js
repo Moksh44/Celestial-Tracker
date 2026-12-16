@@ -55,7 +55,7 @@ function swap(src, from, to, label) {
 // body), so Earth applies the identical curves itself. Output = display value.
 const OUTPUT = /* glsl */ `
   uniform vec3 uCamLocal;
-  uniform float uNightAmbient, uStudio, uLightsOn, uLightsFade, uBloomK, uAtmoBloom;
+  uniform float uNightAmbient, uStudio, uLightsOn, uLightsFade, uAtmoFade, uLightGate, uLightFloor, uTileFloor, uBloomK, uAtmoBloom;
   vec3 RRTAndODTFit_e(vec3 v) {
     vec3 a = v * (v + 0.0245786) - 0.000090537;
     vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
@@ -96,6 +96,15 @@ function adaptFragment(src, kind) {
     s = swap(s, 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42);', 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42) * uLightsOn * uLightsFade;', 'lights');
     s = swap(s, 'vec3 dark = vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036);', 'vec3 dark = (vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036)) * uNightAmbient;', 'night ambient');
     s = swap(s, 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn;', 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn * uNightAmbient;', 'night haze');
+    s = swap(s, '* air * (1.0 - 0.48 * close);', '* air * (1.0 - 0.48 * close) * mix(0.15, 1.0, uAtmoFade);', 'limb rim fade');
+    s = swap(s, 'emission = mix(emission, pow(luminance(cities.rgb), 2.2), coverage * cities.a);',
+      'float tileLum = luminance(cities.rgb);\n' +
+      '      float tileWarm = cities.r - cities.b;\n' +
+      '      float tileTrust = max(smoothstep(uTileFloor, uTileFloor + 0.20, tileLum),\n' +
+      '                            smoothstep(-0.08, 0.04, tileWarm) * smoothstep(uTileFloor - 0.05, uTileFloor + 0.04, tileLum));\n' +
+      '      emission = mix(emission, pow(tileLum, 2.2), coverage * cities.a * mix(1.0, tileTrust, uLightGate));', 'tile lights');
+    s = swap(s, 'float energy = pow(max(emission - 0.0064, 0.0), 0.82);',
+      'float energy = pow(max(emission - uLightFloor, 0.0), 0.82);', 'light floor');
     // alpha = bloom weight (only city lights bloom; the tracker bloom pass reads it)
     s = swap(s, 'gl_FragColor = vec4(surface, 1.0);', 'vec3 yd = earthTone(surface);\n    gl_FragColor = vec4(yd / (1.0 - yd), clamp(luminance(lights * nightWeight) * 3.0, 0.0, 1.0) * uBloomK * (1.0 - luminance(yd)));', 'surface out');
   } else if (kind === 'clouds') {
@@ -106,7 +115,7 @@ function adaptFragment(src, kind) {
     s = swap(s, 'float mu = dot(normalize(tangent), uSunDir);', 'float mu = mix(dot(normalize(tangent), uSunDir), 1.0, uStudio);', 'atmo mu');
     s = swap(s,
       'gl_FragColor = vec4(color * (1.0 - smoothstep(0.024, 0.044, altitude)), 1.0);',
-      'vec3 glow = earthOut(color * (1.0 - smoothstep(0.024, 0.044, altitude)));\n' +
+      'vec3 glow = earthOut(color * (1.0 - smoothstep(0.024, 0.044, altitude)) * uAtmoFade);\n' +
       '    gl_FragColor = vec4(glow, mix(1.0, uAtmoBloom, clamp(luminance(glow) * 20.0, 0.0, 1.0)));',
       'atmo out');
   }
@@ -146,7 +155,11 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     uCloudsOn: { value: 1 },
     uAtmoOn: { value: 1 },
     uLightsOn: { value: 1 },
+    uAtmoFade: { value: 1 },
     uLightsFade: { value: 1 },
+    uLightGate: { value: 1 },
+    uLightFloor: { value: 0.0064 },
+    uTileFloor: { value: 0.26 },
     uNightAmbient: { value: 1 },
     uStudio: { value: 0 },
     uBloomK: { value: 0.35 },     // how strongly city lights feed the tracker bloom
@@ -219,6 +232,7 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
   let sunOverride = null, detailOn = true, usingHigh = false, altKm = 1e9, status = 'Global 4K';
   let timeMode = 'live', simMs = Date.now();
   let lightsFade = [40, 120];
+  let atmoFade = [45, 140];
   const anchorMs = Date.now();
   const clamp = THREE.MathUtils.clamp;
 
@@ -246,6 +260,7 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     const distR = camLocal.length();
     altKm = (distR - 1) * EARTH_RADIUS_KM;
     const pxRadius = (renderer.domElement.clientHeight * 0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5)) / distR;
+    shared.uAtmoFade.value = THREE.MathUtils.smoothstep(pxRadius, atmoFade[0], atmoFade[1]);
     shared.uLightsFade.value = THREE.MathUtils.smoothstep(pxRadius, lightsFade[0], lightsFade[1]);
 
     // Sun at the world origin -> direction from Earth, expressed in Earth's frame.
@@ -284,6 +299,10 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     setAtmosphere(on) { atmosphere.visible = on; shared.uAtmoOn.value = on ? 1 : 0; },
     setCityLights(on) { shared.uLightsOn.value = on ? 1 : 0; },
     setLightsFade(a, b) { lightsFade = [a, b]; },
+    setAtmosphereFade(a, b) { atmoFade = [a, b]; },
+    setLightGate(v) { shared.uLightGate.value = clamp(v, 0, 1); },
+    setLightFloor(v) { shared.uLightFloor.value = Math.max(0, v); },
+    setTileLightFloor(v) { shared.uTileFloor.value = clamp(v, 0, 0.9); },
     setDetailStreaming(on) { detailOn = !!on; },
     /* lighting */
     setLightingMode,

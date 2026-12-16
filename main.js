@@ -2589,6 +2589,7 @@ async function addBody(name, colorHex, size, extraScale = 1) {
     planetMesh.userData.baseRingOuter    = outerRadius;
     planetMesh.userData.planetBaseRadius = innerRadius / config.inner;
 
+    // 1. Planet body shader (ring shadow cast onto the planet) — keep this unchanged
     planetMesh.material.onBeforeCompile = (shader) => {
       shader.uniforms.uPlanetCenter = { value: new THREE.Vector3() };
       shader.uniforms.uRingNormal   = { value: new THREE.Vector3(0, 1, 0) };
@@ -2630,8 +2631,6 @@ async function addBody(name, colorHex, size, extraScale = 1) {
           vec3  surfNormal = normalize(Q - uPlanetCenter);
           float NdotL      = dot(surfNormal, toSun);
 
-          // smoothstep: 0 on night side, ramps to 1 over 4.6° at terminator, 1 on day side
-          // shadow depth scales with how much sunlight was available to block — physically correct
           float litBlend = smoothstep(0.0, 0.001, NdotL);
 
           if (litBlend > 0.0) {
@@ -2655,6 +2654,7 @@ async function addBody(name, colorHex, size, extraScale = 1) {
       planetMesh.userData.shadowShader = shader;
     };
 
+    // 2. Ring shader (planet shadow cast onto the rings) — updated block goes here
     ringMat.onBeforeCompile = (shader) => {
       shader.uniforms.uPlanetCenter = { value: new THREE.Vector3() };
       shader.uniforms.uPlanetRadius = { value: innerRadius / config.inner };
@@ -2682,8 +2682,8 @@ async function addBody(name, colorHex, size, extraScale = 1) {
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <dithering_fragment>',
-        `#include <dithering_fragment>
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
         {
           vec3  Q    = vWorldPos_ring;
           vec3  D    = normalize(-Q);
@@ -2693,8 +2693,9 @@ async function addBody(name, colorHex, size, extraScale = 1) {
           float disc = b * b - cv;
 
           if (disc >= 0.0 && (-b - sqrt(disc)) > 0.05) {
-            float shadowDarkness = mix(1.0, 0.08, uShadowStrength);
-            gl_FragColor.rgb *= shadowDarkness;
+            float shadowFactor = mix(1.0, 0.0, uShadowStrength);
+            reflectedLight.directDiffuse  *= shadowFactor;
+            reflectedLight.directSpecular *= shadowFactor;
           }
         }`
       );
@@ -2809,16 +2810,6 @@ function applyLightingMode(modeName) {
   const allMeshes = [...Object.values(planetMeshes)];
   if (moonMesh) allMeshes.push(moonMesh);
 
-  const shadowStrength = (modeName === 'studio') ? 0.0 : 1.0;
-  for (const mesh of allMeshes) {
-    if (mesh?.userData?.shadowShader) {
-      mesh.userData.shadowShader.uniforms.uShadowStrength.value = shadowStrength;
-  }
-    if (mesh?.userData?.ringMesh?.userData?.ringShader) {
-      mesh.userData.ringMesh.userData.ringShader.uniforms.uShadowStrength.value = shadowStrength;
-    }
-  }
-    
   if (modeName === 'studio') {
     ambientLight.intensity = 0;
 
@@ -2826,7 +2817,7 @@ function applyLightingMode(modeName) {
       parentMesh.traverse(mesh => {
         if (mesh.isMesh && !mesh.userData.skipStudioSwap) {
           if (!mesh.userData.standardMat) {
-              mesh.userData.standardMat = mesh.material;
+            mesh.userData.standardMat = mesh.material;
           }
           
           if (!mesh.userData.basicMat) {
@@ -2853,12 +2844,24 @@ function applyLightingMode(modeName) {
 
     allMeshes.forEach(parentMesh => {
       parentMesh.traverse(mesh => {
-      if (mesh.isMesh && mesh.userData.standardMat) {
+        if (mesh.isMesh && mesh.userData.standardMat) {
           mesh.material = mesh.userData.standardMat;
           mesh.material.needsUpdate = true;
         }
       });
     });
+  }
+
+  // Update shadow uniforms AFTER materials are restored
+  const shadowStrength = (modeName === 'studio') ? 0.0 : 1.0;
+  for (const mesh of allMeshes) {
+    if (mesh?.userData?.shadowShader) {
+      mesh.userData.shadowShader.uniforms.uShadowStrength.value = shadowStrength;
+    }
+    const ringMat = mesh?.userData?.ringMesh?.userData?.standardMat || mesh?.userData?.ringMesh?.material;
+    if (ringMat?.userData?.ringShader) {
+      ringMat.userData.ringShader.uniforms.uShadowStrength.value = shadowStrength;
+    }
   }
 }
 
