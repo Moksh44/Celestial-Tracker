@@ -12,7 +12,7 @@
  * frame. Camera and Sun are converted into it every frame.
  */
 import * as THREE from 'three';
-import * as SH from './shaders.js'; 
+import * as SH from './shaders.js';
 import { createDetail } from './tiles.js';
 
 const EARTH_RADIUS_KM = 6371.0088;
@@ -55,7 +55,7 @@ function swap(src, from, to, label) {
 // body), so Earth applies the identical curves itself. Output = display value.
 const OUTPUT = /* glsl */ `
   uniform vec3 uCamLocal;
-  uniform float uNightAmbient, uStudio, uLightsOn, uLightsFade, uAtmoFade, uLightGate, uLightFloor, uTileFloor, uBloomK, uAtmoBloom;
+  uniform float uNightAmbient, uStudio, uLightsOn, uLightsFade, uAtmoFade, uAtmoWidth, uLightGate, uLightFloor, uTileFloor, uBloomK, uAtmoBloom;
   vec3 RRTAndODTFit_e(vec3 v) {
     vec3 a = v * (v + 0.0245786) - 0.000090537;
     vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
@@ -97,6 +97,7 @@ function adaptFragment(src, kind) {
     s = swap(s, 'vec3 dark = vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036);', 'vec3 dark = (vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036)) * uNightAmbient;', 'night ambient');
     s = swap(s, 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn;', 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn * uNightAmbient;', 'night haze');
     s = swap(s, '* air * (1.0 - 0.48 * close);', '* air * (1.0 - 0.48 * close) * mix(0.15, 1.0, uAtmoFade);', 'limb rim fade');
+    s = swap(s, '* (1.0 - 0.58 * cloud) * uAtmoOn;', '* (1.0 - 0.58 * cloud) * uAtmoOn * mix(0.10, 1.0, uAtmoFade);', 'twilight fade');
     s = swap(s, 'emission = mix(emission, pow(luminance(cities.rgb), 2.2), coverage * cities.a);',
       'float tileLum = luminance(cities.rgb);\n' +
       '      float tileWarm = cities.r - cities.b;\n' +
@@ -109,10 +110,12 @@ function adaptFragment(src, kind) {
     s = swap(s, 'gl_FragColor = vec4(surface, 1.0);', 'vec3 yd = earthTone(surface);\n    gl_FragColor = vec4(yd / (1.0 - yd), clamp(luminance(lights * nightWeight) * 3.0, 0.0, 1.0) * uBloomK * (1.0 - luminance(yd)));', 'surface out');
   } else if (kind === 'clouds') {
     s = swap(s, 'float mu = dot(N, uSunDir);', 'float mu = mix(dot(N, uSunDir), 1.0, uStudio);', 'cloud mu');
+    s = swap(s, '* 0.17 * density * uAtmoOn;', '* 0.17 * density * uAtmoOn * mix(0.10, 1.0, uAtmoFade);', 'cloud twilight fade');
     s = swap(s, 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical;', 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical * uNightAmbient;', 'cloud night');
     s = swap(s, 'gl_FragColor = vec4(col, alpha);', 'gl_FragColor = vec4(earthOut(col), alpha);', 'cloud out');
   } else {
     s = swap(s, 'float mu = dot(normalize(tangent), uSunDir);', 'float mu = mix(dot(normalize(tangent), uSunDir), 1.0, uStudio);', 'atmo mu');
+    s = swap(s, 'float h = altitude * (1.0 + close * 0.9);', 'float h = altitude * (1.0 + close * 0.9) / uAtmoWidth;', 'atmo width');
     s = swap(s,
       'gl_FragColor = vec4(color * (1.0 - smoothstep(0.024, 0.044, altitude)), 1.0);',
       'vec3 glow = earthOut(color * (1.0 - smoothstep(0.024, 0.044, altitude)) * uAtmoFade);\n' +
@@ -156,6 +159,7 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     uAtmoOn: { value: 1 },
     uLightsOn: { value: 1 },
     uAtmoFade: { value: 1 },
+    uAtmoWidth: { value: 0.82 },
     uLightsFade: { value: 1 },
     uLightGate: { value: 1 },
     uLightFloor: { value: 0.0064 },
@@ -300,6 +304,7 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     setCityLights(on) { shared.uLightsOn.value = on ? 1 : 0; },
     setLightsFade(a, b) { lightsFade = [a, b]; },
     setAtmosphereFade(a, b) { atmoFade = [a, b]; },
+    setAtmosphereWidth(v) { shared.uAtmoWidth.value = clamp(v, 0.3, 1.5); },
     setLightGate(v) { shared.uLightGate.value = clamp(v, 0, 1); },
     setLightFloor(v) { shared.uLightFloor.value = Math.max(0, v); },
     setTileLightFloor(v) { shared.uTileFloor.value = clamp(v, 0, 0.9); },
