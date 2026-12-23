@@ -206,8 +206,21 @@ body { margin: 0; overflow: hidden; background-color: #000; }
 #popover-inspect-options {
   bottom: auto;
   top: 0;
-  left: calc(100% + 14px);
+  left: calc(100% + 5px);
   z-index: 1200;
+  display: flex;
+  flex-direction: row;
+  gap: 2px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  transform: translateX(0);
+}
+
+#popover-inspect-options.hidden {
+  transform: translateX(-8px);
 }
 
 #menu-trigger {
@@ -893,7 +906,7 @@ background: rgba(232, 232, 232, 0.02);
 }
 
 .toolbar-box.active {
-  background: rgba(232, 232, 232, 0.15);
+  background: rgba(232, 232, 232, 0.049);
   border-color: #ffffff;
 }
 
@@ -1474,13 +1487,13 @@ background: rgba(232, 232, 232, 0.02);
   }
 
   #popover-inspect-options {
-    left: 40px !important;
-    bottom: 0 !important; 
-    top: auto !important;
-    width: fit-content !important; 
-    min-width: 70px !important;
-    max-width: 160px !important;
-    padding: 10px !important;
+    left: calc(100% + 6px) !important;
+    top: 0 !important;
+    bottom: auto !important;
+    padding: 0 !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    gap: 4px !important;
   }
 
   .toolbar-popover {

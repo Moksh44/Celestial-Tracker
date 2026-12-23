@@ -503,10 +503,13 @@ function enterDeepSpaceMode() {
   const _l = document.getElementById('deep-space-label');
   if (_l) _l.textContent = 'in Deep Space';
 
+  closeAllPopovers();
+
   stateBeforeDeepSpace = {
     polesEnabled,
     iconsEnabled,
     orbitsEnabled,
+    markersEnabled,
     gridVisible: gridHelper ? gridHelper.visible : true
   };
   
@@ -559,8 +562,13 @@ function enterBlackHoleMode() {
   isInDeepSpace = true;
   deepObject = 'cygx1';
 
+  closeAllPopovers();
+
   stateBeforeDeepSpace = {
-    polesEnabled, iconsEnabled, orbitsEnabled,
+    polesEnabled,
+    iconsEnabled, 
+    orbitsEnabled,
+    markersEnabled,
     gridVisible: gridHelper ? gridHelper.visible : true
   };
   fadeSolarSystem(0);
@@ -659,7 +667,7 @@ function exitDeepSpaceMode() {
     deepSpaceLabel.classList.remove('active');
   }
   
-  markersEnabled = true;
+  markersEnabled = stateBeforeDeepSpace.markersEnabled;
   pulsarMarkerEnabled = true;
   
   hidePulsarInfo();
@@ -1025,19 +1033,19 @@ function updatePinButtonState() {
   if (!btn) return;
 
   if (pinnedBodies.includes(name)) {
-    btn.textContent  = 'PINNED';
+    btn.title = 'Pinned (click to unpin)';
     btn.classList.add('active');
-    btn.disabled     = false;
+    btn.disabled = false;
     btn.style.opacity = '1';
   } else if (pinnedBodies.length >= HUD_MAX) {
-    btn.textContent  = 'HUD FULL (3)';
+    btn.title = 'HUD Full (3/3)';
     btn.classList.remove('active');
-    btn.disabled     = true;
-    btn.style.opacity = '0.4';
+    btn.disabled = true;
+    btn.style.opacity = '0.35';
   } else {
-    btn.textContent  = 'PIN';
+    btn.title = 'Pin to HUD';
     btn.classList.remove('active');
-    btn.disabled     = false;
+    btn.disabled = false;
     btn.style.opacity = '1';
   }
 }
@@ -3189,11 +3197,19 @@ canvas.addEventListener('pointerup', (event) => {
 
   if (isInDeepSpace) {
     if (blackHoleActive) {
-      const bhPanel = document.getElementById('bh-info-panel');
-      if (bhPanel) {
-        const isShown = bhPanel.style.display === 'flex';
-        bhPanel.style.display = isShown ? 'none' : 'flex';
-        bhPanel.classList.toggle('visible', !isShown);
+      const cx = window.innerWidth * 0.5;
+      const cy = window.innerHeight * 0.5;
+      const dx = event.clientX - cx;
+      const dy = event.clientY - cy;
+      const hitRadius = Math.min(window.innerWidth, window.innerHeight) * 0.15;
+
+      if (dx * dx + dy * dy <= hitRadius * hitRadius) {
+        const bhPanel = document.getElementById('bh-info-panel');
+        if (bhPanel) {
+          const isShown = bhPanel.style.display === 'flex';
+          bhPanel.style.display = isShown ? 'none' : 'flex';
+          bhPanel.classList.toggle('visible', !isShown);
+        }
       }
       return;
     }
@@ -3203,7 +3219,9 @@ canvas.addEventListener('pointerup', (event) => {
       if (hits.length > 0) {
         const panel = document.getElementById('pulsar-info-panel');
         if (panel) {
-          panel.style.display = (panel.style.display === 'block') ? 'none' : 'block';
+          const isShown = panel.style.display === 'flex';
+          panel.style.display = isShown ? 'none' : 'flex';
+          panel.classList.toggle('visible', !isShown);
         }
       }
     }
@@ -3673,6 +3691,7 @@ if (menuTriggerBtn && toolbarTray) {
     if (btn && popover) {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (isInDeepSpace) return;
         const isCurrentlyHidden = popover.classList.contains('hidden');
         
         closeAllPopovers();
@@ -3814,7 +3833,7 @@ window.addEventListener('click', (e) => {
 document.getElementById('btn-toggle-autorotate')?.addEventListener('click', (e) => {
   if (!inspectTarget) return;
   controls.autoRotate = !controls.autoRotate;
-  e.target.classList.toggle('active', controls.autoRotate);
+  e.currentTarget.classList.toggle('active', controls.autoRotate);
 });
 
 document.getElementById('btn-toggle-apsis')?.addEventListener('click', (e) => {
