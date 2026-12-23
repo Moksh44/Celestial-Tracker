@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { attachRealisticEarth } from './earth/js/realisticEarth.js';
+import { attachRealisticMercury } from './mercury/js/realisticMercury.js';
 
 const loadingScreen = document.getElementById('loading-screen');
 const progressBar = document.getElementById('loading-progress');
@@ -257,6 +258,7 @@ const EARTH_MIN_DIST_R = 1.18, EARTH_TILE_RANGE_R = 2.55; // 1.18 R is about 1,1
 const earthAltEl = document.getElementById('info-earth-altitude');
 const earthDetEl = document.getElementById('info-earth-detail');
 let _lastAltUpdate = 0;
+let mercuryVisuals = null;
 
 const PLANET_SPIN_RATES = {
   mercury: (6.1385025 * Math.PI / 180) / 86400,
@@ -421,7 +423,7 @@ function enterInspect(targetMesh) {
   updatePinButtonState();
 
 
-  if (bodyName === 'earth') {
+  if (bodyName === 'earth' || bodyName === 'mercury') {
     inspectRadius = targetMesh.userData.currentVisualScale;
     controls.minDistance = inspectRadius * EARTH_MIN_DIST_R;
   } else {
@@ -1240,6 +1242,12 @@ function updateDashboardInfo(name, data) {
     document.getElementById('info-distance-earth').textContent = data.physics.distance_from_earth_au.toFixed(3) + ' AU';
     document.getElementById('info-constellation').textContent = data.physics.constellation;
     document.getElementById('info-elongation').textContent = getElongationLabel(data.physics.elongation, name);
+  }
+
+  
+  if (name === 'mercury') {
+    document.getElementById('row-altitude').style.display = 'block';
+    document.getElementById('row-detail').style.display = 'block';
   }
   
   if (pinnedBodies.includes(name)) updateHUDCard(name, data);
@@ -2391,7 +2399,7 @@ async function addBody(name, colorHex, size, extraScale = 1) {
       emissiveIntensity: 0
     });
 
-    if (name !== 'earth') {
+    if (name !== 'earth' && name !== 'mercury') {
       textureLoader.load(
         `${ASSET_BASE}/textures/${name}.jpg`,
         (tex) => {
@@ -2418,7 +2426,8 @@ async function addBody(name, colorHex, size, extraScale = 1) {
     planetMesh.userData.baseSize = size;
     planetMesh.userData.baseExtraScale = extraScale;
     planetMesh.userData.currentVisualScale = size * 20 * extraScale;
-
+    
+    
     if (name === 'earth') {
       const dayTexture = textureLoader.load(`${ASSET_BASE}/textures/earth.jpg`, tex => {
         tex.colorSpace = THREE.SRGBColorSpace;
@@ -2446,6 +2455,25 @@ async function addBody(name, colorHex, size, extraScale = 1) {
       .then(api => { earthVisuals = api; window.earthVisuals = api; })
       .catch(err => console.warn('Realistic Earth failed, keeping basic Earth:', err));
     }
+
+    if (name === 'mercury') {
+      attachRealisticMercury(planetMesh, { renderer, sceneScale: SCENE_SCALE, isLowTier, lightingMode: currentLightingMode }) 
+      .then(api => {
+        mercuryVisuals = api;
+        window.mercuryVisuals = api;
+        api.setLightingMode(currentLightingMode);
+      })
+      .catch(err => {
+        console.warn('Realistic Mercury failed, keeping basic Mercury:', err);
+        textureLoader.load(`${ASSET_BASE}/textures/mercury.jpg`, tex => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          const mat = planetMesh.userData.standardMat || planetMesh.material;
+          mat.map = tex;
+          mat.needsUpdate = true;
+        });
+      });
+    }
+    
     if (['saturn', 'uranus', 'neptune'].includes(name)) {
 
       const ringConfig = {
@@ -2805,6 +2833,7 @@ function applyLightingMode(modeName) {
   
   const mode = LIGHTING_PRESETS[modeName];
   currentLightingMode = modeName;
+  mercuryVisuals?.setLightingMode(modeName);
   earthVisuals?.setLightingMode(modeName);
   
   const allMeshes = [...Object.values(planetMeshes)];
@@ -3283,8 +3312,10 @@ function animate() {
     setAllOrbitOpacity(t);
   }
 
-  const inspectingEarth = isInspecting && earthVisuals && inspectTarget?.userData?.name === 'earth';
-  if (inspectingEarth) {
+  const inspectedName = isInspecting ? inspectTarget?.userData?.name : null;
+  const inspectedVisuals = inspectedName === 'earth' ? earthVisuals
+    : inspectedName === 'mercury' ? mercuryVisuals : null;
+  if (inspectedVisuals) {
     const dR = camera.position.distanceTo(controls.target) / inspectRadius;
     controls.rotateSpeed = THREE.MathUtils.clamp(0.34 * (dR - 1), 0.07, 1.0);
     if (dR < EARTH_TILE_RANGE_R && controls.autoRotate) { controls.autoRotate = false; earthAutoRotatePaused = true; }
@@ -3371,14 +3402,14 @@ function animate() {
     updateRingShadowUniforms('neptune');
   }
 
-  if (earthVisuals) {
-    earthVisuals.update(camera);
-    const t = performance.now();
-    if (inspectingEarth && t - _lastAltUpdate > 100) {
-      _lastAltUpdate = t;
-      if (earthAltEl) earthAltEl.textContent = Math.round(earthVisuals.getAltitudeKm()).toLocaleString() + ' km';
-      if (earthDetEl) earthDetEl.textContent = earthVisuals.getDetailStatus();
-    }
+  earthVisuals?.update(camera);
+  mercuryVisuals?.update(camera);
+
+  const t = performance.now();
+  if (inspectedVisuals && t - _lastAltUpdate > 100) {
+    _lastAltUpdate = t;
+    if (earthAltEl) earthAltEl.textContent = Math.round(inspectedVisuals.getAltitudeKm()).toLocaleString() + ' km';
+    if (earthDetEl) earthDetEl.textContent = inspectedVisuals.getDetailStatus();
   }
 
   composer.render();
