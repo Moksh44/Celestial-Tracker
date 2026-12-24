@@ -229,7 +229,7 @@ export function createDetail(useServer) {
   const pages = new THREE.DataTexture(bytes, COLS, ROWS * 3);
   pages.needsUpdate = true;
   const previous = new THREE.Matrix4();
-  let changedAt = 0, plannedAt = -Infinity, near = false;
+  let changedAt = 0, plannedAt = -Infinity, near = false, continuous = false;
 
   function update(camera, height, sun, shift, now) {
     if (camera.position.length() >= 2.55) {
@@ -248,7 +248,9 @@ export function createDetail(useServer) {
       previous.copy(view);
     }
     // Wait for wheel/preset motion to settle before starting network requests.
-    if (now - changedAt > 130 && (changedAt > plannedAt || now - plannedAt > 4000)) {
+    const due = continuous ? now - plannedAt > 1000
+      : now - changedAt > 130 && (changedAt > plannedAt || now - plannedAt > 4000);
+    if (due) {
       const [base, remote] = visiblePages(camera, height, sun, shift, nasa.budget);
       local.request(base);
       nasa.request(remote);
@@ -275,6 +277,7 @@ export function createDetail(useServer) {
 
   return {
     update, description,
+    setContinuous(on) { continuous = on; plannedAt = -Infinity; },
     // Same virtual-page addressing as samplePage() for non-WebGL browsers.
     offset(u, v, layer) {
       const index = ((Math.min(ROWS - 1, Math.floor(v * ROWS)) + layer * ROWS) * COLS + Math.floor(u * COLS)) * 4;

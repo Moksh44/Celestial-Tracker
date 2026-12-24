@@ -55,7 +55,7 @@ function swap(src, from, to, label) {
 // body), so Earth applies the identical curves itself. Output = display value.
 const OUTPUT = /* glsl */ `
   uniform vec3 uCamLocal;
-  uniform float uNightAmbient, uStudio, uLightsOn, uLightsFade, uAtmoFade, uAtmoWidth, uLightGate, uLightFloor, uTileFloor, uBloomK, uAtmoBloom;
+  uniform float uSharp, uNightAmbient, uStudio, uLightsOn, uLightsFade, uAtmoFade, uAtmoWidth, uLightGate, uLightFloor, uTileFloor, uBloomK, uAtmoBloom;
   vec3 RRTAndODTFit_e(vec3 v) {
     vec3 a = v * (v + 0.0245786) - 0.000090537;
     vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
@@ -103,8 +103,10 @@ function adaptFragment(src, kind) {
       '      float tileWarm = cities.r - cities.b;\n' +
       '      float tileTrust = max(smoothstep(uTileFloor, uTileFloor + 0.20, tileLum),\n' +
       '                            smoothstep(-0.08, 0.04, tileWarm) * smoothstep(uTileFloor - 0.05, uTileFloor + 0.04, tileLum));\n' +
-      '      emission = mix(emission, pow(tileLum, 2.2), coverage * cities.a * mix(1.0, tileTrust, uLightGate));', 'tile lights');
-    s = swap(s, 'float energy = pow(max(emission - 0.0064, 0.0), 0.82);',
+      '      emission = mix(emission, pow(tileLum, 2.2) * mix(1.0, tileTrust, uSharp), coverage * cities.a * mix(mix(1.0, tileTrust, uLightGate), 1.0, uSharp));', 'tile lights');
+  
+      s = swap(s, 'smoothstep(0.10, 0.36, nv);', 'smoothstep(0.10, mix(0.36, 0.22, uSharp), nv);', 'tile range');
+      s = swap(s, 'float energy = pow(max(emission - 0.0064, 0.0), 0.82);',
       'float energy = pow(max(emission - uLightFloor, 0.0), 0.82);', 'light floor');
     // alpha = bloom weight (only city lights bloom; the tracker bloom pass reads it)
     s = swap(s, 'gl_FragColor = vec4(surface, 1.0);', 'vec3 yd = earthTone(surface);\n    gl_FragColor = vec4(yd / (1.0 - yd), clamp(luminance(lights * nightWeight) * 3.0, 0.0, 1.0) * uBloomK * (1.0 - luminance(yd)));', 'surface out');
@@ -168,6 +170,7 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     uStudio: { value: 0 },
     uBloomK: { value: 0.35 },     // how strongly city lights feed the tracker bloom
     uAtmoBloom: { value: 0.12 },  // how strongly the limb glow feeds it
+    uSharp: { value: 0 },
   };
   const night = assets.night.image;
   const surfaceMat = new THREE.ShaderMaterial({
@@ -309,6 +312,11 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     setLightFloor(v) { shared.uLightFloor.value = Math.max(0, v); },
     setTileLightFloor(v) { shared.uTileFloor.value = clamp(v, 0, 0.9); },
     setDetailStreaming(on) { detailOn = !!on; },
+    setContinuousDetail(on) {
+      detail.setContinuous(on);
+      shared.uSharp.value = on ? 0.85 : 0;
+      shared.uBloomK.value = on ? 0.12 : 0.35;
+    },
     /* lighting */
     setLightingMode,
     setNightAmbient(v) { shared.uNightAmbient.value = clamp(v, 0, 1); },

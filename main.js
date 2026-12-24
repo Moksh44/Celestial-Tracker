@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createBlackHole } from './blackhole.js';
+import { createFlyby } from './flyby/flyby.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -190,6 +191,7 @@ _hp.needsUpdate = true;
 const composer = new EffectComposer(renderer);
 composer.addPass(renderScene);
 composer.addPass(bloomPass);
+const flyby = createFlyby({ camera, canvas, composer });
 
 const blackHole = createBlackHole({ renderer, canvas, getLowTier: () => runtimeLowTier })
 
@@ -415,6 +417,7 @@ function enterInspect(targetMesh) {
   }
   
   const bodyName = targetMesh.userData.name?.toLowerCase();
+  document.getElementById('btn-flyby')?.style.setProperty('display', bodyName === 'earth' ? '' : 'none');
   if (bodyName) fetchNextEvent(bodyName);
 
   inspectTarget = targetMesh;
@@ -454,8 +457,58 @@ function enterInspect(targetMesh) {
   setIconsVisible(iconsEnabled);
 }
 
+let flybySaved = null;
+async function enterFlyby() {
+  const earth = planetMeshes.earth, btn = document.getElementById('btn-flyby');
+  if (flyby.active || !earthVisuals || inspectTarget !== earth) return;
+  btn.disabled = true;
+  const ok = await flyby.start(earth);
+  btn.disabled = false;
+  if (!ok || inspectTarget !== earth) return flyby.stop();
+
+  const els = ['toolbar-container', 'btn-toggle-ui', 'btn-deep-space-toggle', 'inspect-options-wrapper',
+    'inspect-dashboard', 'hud-container', 'planet-markers', 'apsis-markers', 'planet-label']
+    .map(id => document.getElementById(id)).filter(Boolean);
+  const objs = [gridHelper, moonMesh, moonOrbitLine, earth.userData.poleLine,
+    ...Object.values(planetMeshes).filter(m => m !== earth),
+    ...Object.values(planetMeshes).map(m => m.userData.orbit)].filter(Boolean);
+  flybySaved = {
+    offset: camera.position.clone().sub(earth.getWorldPosition(new THREE.Vector3())),
+    near: camera.near, fov: camera.fov,
+    els: els.map(e => [e, e.style.display]), objs: objs.map(o => [o, o.visible])
+  };
+  els.forEach(e => e.style.display = 'none');
+  document.getElementById('popover-inspect-options')?.classList.add('hidden');
+  document.getElementById('btn-inspect-options')?.classList.remove('active');
+  objs.forEach(o => o.visible = false);
+  sunMesh.scale.setScalar(0.047); // about the Sun's real apparent size
+  animT = 1;
+  controls.enabled = false;
+  camera.near = 0.01; camera.fov = 60; camera.updateProjectionMatrix();
+  earthVisuals.setContinuousDetail(true);
+  setCursor('default');
+}
+
+function exitFlyby() {
+  if (!flybySaved) return;
+  flyby.stop();
+  const s = flybySaved, pos = planetMeshes.earth.getWorldPosition(new THREE.Vector3());
+  s.els.forEach(([e, d]) => e.style.display = d);
+  s.objs.forEach(([o, v]) => o.visible = v);
+  sunMesh.scale.setScalar(1);
+  camera.up.set(0, 1, 0);
+  camera.position.copy(pos).add(s.offset);
+  controls.target.copy(pos); lastTargetPos.copy(pos);
+  camera.near = s.near; camera.fov = s.fov; camera.updateProjectionMatrix();
+  controls.enabled = true;
+  earthVisuals.setContinuousDetail(false);
+  flybySaved = null;
+}
+document.getElementById('btn-flyby')?.addEventListener('click', enterFlyby);
+
 function exitInspect() {
   if (!isInspecting) return;
+  if (flyby.active) exitFlyby();
 
   isInspecting = false;
   inspectTarget = null;
@@ -1387,6 +1440,7 @@ if (toggleBtn) {
 const exitBtn = document.getElementById('exit-inspect');
 if (exitBtn) {
   exitBtn.addEventListener('click', () => {
+    if (flyby.active) return exitFlyby();
     if (isInDeepSpace) {
       exitDeepSpaceMode();
     } else if (isInspecting) {
@@ -1397,6 +1451,7 @@ if (exitBtn) {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (flyby.active) return exitFlyby();
     if (isInDeepSpace) {
       exitDeepSpaceMode();
     } else if (isInspecting) {
@@ -3100,6 +3155,7 @@ function setCursor(val) {
 
 
 window.addEventListener('pointermove', (event) => {
+  if (flyby.active) return;
 
   if (event.pointerType ==='touch') {
     if (label) label.style.display = 'none';
@@ -3186,6 +3242,7 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 
 canvas.addEventListener('pointerup', (event) => {
+  if (flyby.active) return;
   const dx = event.clientX - pointerDownX;
   const dy = event.clientY - pointerDownY;
   
@@ -3316,7 +3373,9 @@ function animate() {
     if (ambientDust) ambientDust.scale.setScalar(currentScale);
   }
 
-  if (isInspecting && inspectTarget) {
+  if (flyby.active) {
+    flyby.update(dt);
+  } else if (isInspecting && inspectTarget) {
     inspectTarget.getWorldPosition(tmpTargetPosW);
     tmpDelta.copy(tmpTargetPosW).sub(lastTargetPos);
     camera.position.add(tmpDelta);
@@ -3340,7 +3399,7 @@ function animate() {
     else if (dR >= EARTH_TILE_RANGE_R && earthAutoRotatePaused) { controls.autoRotate = true; earthAutoRotatePaused = false; }
   }
 
-  controls.update(dt);
+  if (!flyby.active) controls.update(dt);
   updatePlanetMarkers();
 
   if (isInDeepSpace && neutronStarCore && neutronStarCore.visible) {
@@ -3820,6 +3879,7 @@ if (dashboardHeader) {
 }
 
 window.addEventListener('click', (e) => {
+  if (flyby.active) return;
   if (!isInspecting) return;
   if (dashboardState !== 'maximized') return;
   
