@@ -55,7 +55,7 @@ function swap(src, from, to, label) {
 // body), so Earth applies the identical curves itself. Output = display value.
 const OUTPUT = /* glsl */ `
   uniform vec3 uCamLocal;
-  uniform float uSharp, uNightAmbient, uStudio, uLightsOn, uLightsFade, uAtmoFade, uAtmoWidth, uLightGate, uLightFloor, uTileFloor, uBloomK, uAtmoBloom;
+  uniform float uFlyby, uSharp, uNightAmbient, uStudio, uLightsOn, uLightsFade, uAtmoFade, uAtmoWidth, uLightGate, uLightFloor, uTileFloor, uBloomK, uAtmoBloom;
   vec3 RRTAndODTFit_e(vec3 v) {
     vec3 a = v * (v + 0.0245786) - 0.000090537;
     vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
@@ -93,8 +93,8 @@ function adaptFragment(src, kind) {
     s = swap(s, 'float mu = dot(N, uSunDir);', 'float mu = mix(dot(N, uSunDir), 1.0, uStudio);', 'earth mu');
     s = swap(s, 'pow(max(dot(normal, uSunDir), 0.0), 0.78)', 'mix(pow(max(dot(normal, uSunDir), 0.0), 0.78), 1.0, uStudio)', 'irradiance');
     s = swap(s, '* uCloudsOn * smoothstep(0.0, 0.18, mu);', '* uCloudsOn * smoothstep(0.0, 0.18, mu) * (1.0 - uStudio);', 'cloud shadow');
-    s = swap(s, 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42);', 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42) * uLightsOn * uLightsFade;', 'lights');
-    s = swap(s, 'vec3 dark = vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036);', 'vec3 dark = (vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036)) * uNightAmbient;', 'night ambient');
+    s = swap(s, 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42);', 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42) * uLightsOn * uLightsFade / (1.0 + 2.5 * uFlyby * max(energy - 0.15, 0.0));', 'lights');
+    s = swap(s, 'vec3 dark = vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036);', 'vec3 dark = (vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036)) * uNightAmbient * (1.0 + 1.6 * uFlyby);', 'night ambient');
     s = swap(s, 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn;', 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn * uNightAmbient;', 'night haze');
     s = swap(s, '* air * (1.0 - 0.48 * close);', '* air * (1.0 - 0.48 * close) * mix(0.15, 1.0, uAtmoFade);', 'limb rim fade');
     s = swap(s, '* (1.0 - 0.58 * cloud) * uAtmoOn;', '* (1.0 - 0.58 * cloud) * uAtmoOn * mix(0.10, 1.0, uAtmoFade);', 'twilight fade');
@@ -113,7 +113,9 @@ function adaptFragment(src, kind) {
   } else if (kind === 'clouds') {
     s = swap(s, 'float mu = dot(N, uSunDir);', 'float mu = mix(dot(N, uSunDir), 1.0, uStudio);', 'cloud mu');
     s = swap(s, '* 0.17 * density * uAtmoOn;', '* 0.17 * density * uAtmoOn * mix(0.10, 1.0, uAtmoFade);', 'cloud twilight fade');
-    s = swap(s, 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical;', 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical * uNightAmbient;', 'cloud night');
+    s = swap(s, 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical;', 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical * uNightAmbient * (1.0 + 0.4 * uFlyby);', 'cloud night');
+    s = swap(s, 'float density = smoothstep(0.055, 0.97, raw);', 'float density = smoothstep(mix(0.055, 0.13, uFlyby), mix(0.97, 0.87, uFlyby), raw);', 'flyby cloud edges');
+    s = swap(s, '* close * 1.75 *', '* close * (1.75 + 0.9 * uFlyby) *', 'flyby cloud grain');
     s = swap(s, 'gl_FragColor = vec4(col, alpha);', 'gl_FragColor = vec4(earthOut(col), alpha);', 'cloud out');
   } else {
     s = swap(s, 'float mu = dot(normalize(tangent), uSunDir);', 'float mu = mix(dot(normalize(tangent), uSunDir), 1.0, uStudio);', 'atmo mu');
@@ -171,6 +173,7 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     uBloomK: { value: 0.35 },     // how strongly city lights feed the tracker bloom
     uAtmoBloom: { value: 0.12 },  // how strongly the limb glow feeds it
     uSharp: { value: 0 },
+    uFlyby: { value: 0 },
   };
   const night = assets.night.image;
   const surfaceMat = new THREE.ShaderMaterial({
@@ -314,8 +317,9 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     setDetailStreaming(on) { detailOn = !!on; },
     setContinuousDetail(on) {
       detail.setContinuous(on);
-      shared.uSharp.value = on ? 0.85 : 0;
-      shared.uBloomK.value = on ? 0.12 : 0.35;
+      shared.uSharp.value = 0;
+      shared.uFlyby.value = on ? 1 : 0;
+      shared.uBloomK.value = on ? 0.0 : 0.35;
     },
     /* lighting */
     setLightingMode,

@@ -28,17 +28,79 @@ function placeholder() {
   return g;
 }
 
-// Alpha 0 keeps the station out of the alpha-weighted bloom pass.
+const SUN = {
+  uH0: { value: 1000 },                 // km: height of the Sun's ray above Earth, at station centre
+  uRamp: { value: 50 },                 // km of height from dark to full white light
+  uStretch: { value: 1 },               // 1 = real physics
+  uGrad: { value: new THREE.Vector3(0, 1, 0) },
+  uUp: { value: new THREE.Vector3(0, 1, 0) },
+  uDay: { value: 1 },
+};
+
+const PARS = /* glsl */ `
+  uniform float uH0, uRamp, uStretch, uDay;
+  uniform vec3 uGrad, uUp;
+  varying vec3 vRel;
+`;
+// Direct sunlight, per pixel: dark -> deep red -> orange -> white.
+const SUNLIGHT = /* glsl */ `
+  float sunH = uH0 + dot(vRel, uGrad) * 0.001 * uStretch;
+  float sunT = clamp(sunH / uRamp, 0.0, 1.0);
+  vec3 sunTint = vec3(smoothstep(0.0, 0.4, sunT), smoothstep(0.05, 0.8, sunT), smoothstep(0.2, 1.0, sunT));
+`;
+// Earthshine: blue light from the planet below, soft and in reflections.
+const EARTHSHINE = /* glsl */ `
+  {
+    vec3 nW = inverseTransformDirection(normal, viewMatrix);
+    vec3 rW = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
+    vec3 earthCol = mix(vec3(0.004, 0.006, 0.012), vec3(0.18, 0.26, 0.40), uDay);
+    float blur = 0.05 + roughnessFactor;
+    vec3 wide = earthCol * PI * (0.5 - 0.5 * dot(nW, uUp));
+    irradiance += wide;
+    radiance += earthCol * smoothstep(-blur, blur, -0.34 - dot(rW, uUp));
+  }
+`;
+
+function patchStation(s) {
+  Object.assign(s.uniforms, SUN);
+  const put = (key, from, to) => {
+    if (!s[key].includes(from)) console.warn('ISS shader patch not found:', from);
+    s[key] = s[key].replace(from, () => to);
+  };
+  put('vertexShader', 'void main() {', 'varying vec3 vRel;\nvoid main() {');
+  put('vertexShader', '#include <fog_vertex>', `#include <fog_vertex>
+    vec4 rel = vec4(transformed, 1.0);
+    #ifdef USE_INSTANCING
+      rel = instanceMatrix * rel;
+    #endif
+    vRel = (modelMatrix * rel).xyz;`);
+  put('fragmentShader', 'void main() {', PARS + 'void main() {');
+  const info = 'getDirectionalLightInfo( directionalLight, directLight );';
+  const begin = THREE.ShaderChunk.lights_fragment_begin;
+  if (!begin.includes(info)) console.warn('ISS sunlight patch not found in this three.js version');
+  put('fragmentShader', '#include <lights_fragment_begin>',
+    SUNLIGHT + begin.replace(info, info + '\n directLight.color *= sunTint;'));
+  put('fragmentShader', '#include <lights_fragment_maps>', '#include <lights_fragment_maps>' + EARTHSHINE);
+  // Alpha feeds the bloom pass: only strong Sun glints may glow.
+  put('fragmentShader', '#include <dithering_fragment>', `#include <dithering_fragment>
+    gl_FragColor.a = 0.25 * smoothstep(1.5, 4.0, dot(reflectedLight.directSpecular, vec3(0.2126, 0.7152, 0.0722)));`);
+}
+
 function prepare(root) {
   root.traverse(o => {
     if (o.isMesh) o.castShadow = o.receiveShadow = true;
     for (const m of [].concat(o.material || [])) {
       m.transparent = false;
-      if (m.metalness !== undefined) m.metalness = Math.min(m.metalness, 0.2);
-      m.onBeforeCompile = s => {
-        s.fragmentShader = s.fragmentShader.replace('#include <dithering_fragment>',
-          '#include <dithering_fragment>\ngl_FragColor.a = 0.0;');
-      };
+      if (m.isMeshStandardMaterial) {
+        m.metalness = Math.min(m.metalness, 0.85);
+        m.roughness = Math.max(m.roughness, 0.25);
+        m.onBeforeCompile = patchStation;
+      } else {
+        m.onBeforeCompile = s => {
+          s.fragmentShader = s.fragmentShader.replace('#include <dithering_fragment>',
+            '#include <dithering_fragment>\ngl_FragColor.a = 0.0;');
+        };
+      }
       m.needsUpdate = true;
     }
   });
@@ -55,7 +117,7 @@ export function createFlyby({ camera, canvas, composer }) {
   composer.insertPass(pass, 1);
 
   const sun = new THREE.DirectionalLight(0xfff5e6, 3);
-  const fill = new THREE.HemisphereLight(0x222233, 0x7799bb, 1);
+  const fill = new THREE.HemisphereLight(0x8899bb, 0x7799bb, 1);
   const holder = new THREE.Group();
   // The station shades itself. No light in the tracker's own scene casts shadows.
   composer.renderer.shadowMap.enabled = true;
@@ -67,6 +129,10 @@ export function createFlyby({ camera, canvas, composer }) {
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.15;
+  const stationSize = new THREE.Vector3(100, 6, 70);
+  let sweep = true, test = null;
+  window.flybySweep = on => { sweep = on; };
+  window.flybyTest = (dir = 1) => { test = { dir, start: performance.now() / 1000 }; }; // 1 sunrise, -1 sunset
   holder.add(prepare(placeholder()));
   scene.add(sun, fill, holder);
 
@@ -82,7 +148,7 @@ export function createFlyby({ camera, canvas, composer }) {
     modelRequested = true;
     const loader = new GLTFLoader(new THREE.LoadingManager()); // never touches your loading bar
     loader.setMeshoptDecoder(MeshoptDecoder);
-    loader.load(new URL('../models/iss.glb', import.meta.url).href, ({ scene: model }) => {
+    loader.load(new URL('../../models/iss.glb', import.meta.url).href, ({ scene: model }) => {
       model.rotation.copy(MODEL_ROT);
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
@@ -90,6 +156,7 @@ export function createFlyby({ camera, canvas, composer }) {
       const wrap = new THREE.Group();
       model.position.sub(box.getCenter(new THREE.Vector3()));
       wrap.add(model); wrap.scale.setScalar(s);
+      new THREE.Box3().setFromObject(wrap).getSize(stationSize);
       holder.clear(); holder.add(prepare(wrap));
     }, undefined, err => { modelRequested = false; console.warn('ISS model not loaded:', err); });
   }
@@ -228,19 +295,39 @@ export function createFlyby({ camera, canvas, composer }) {
     holder.visible = dist > 70; // closer than this is first person
     holder.quaternion.setFromRotationMatrix(basis.makeBasis(right, up, fwd.clone().negate()));
 
-    // Earth's shadow: the Sun is at the world origin.
+    // Sunlight. h = height (km) at which the Sun's ray to the station passes Earth.
     earth.getWorldPosition(sunDir).negate().normalize();
-    const along = local.clone().applyQuaternion(q).dot(sunDir);
-    const across = Math.sqrt(Math.max(0, local.lengthSq() - along * along));
-    // Height (Earth radii) at which the Sun's ray clears the limb: 0.008 is about 50 km.
-    const clear = along > 0 ? 1 : across - 1;
-    const lit = THREE.MathUtils.smoothstep(clear, 0, 0.008);
-    const white = THREE.MathUtils.smoothstep(clear, 0, 0.012);
-    sun.color.setRGB(1, 0.3 + 0.66 * white, 0.1 + 0.8 * white); // reddened by the atmosphere
+    const now = performance.now() / 1000;
+    let testKm = null;
+    if (test) {
+      testKm = test.dir * (-15 + (now - test.start) * 2.65); // real shadow-edge speed, km/s
+      if (test.dir < 0) testKm += sweep ? 5 : 44;
+      if (now - test.start > 28) test = null;
+      else sunDir.copy(fwd).multiplyScalar(0.94).addScaledVector(up, -0.34); // Sun 20 deg below level
+    }
+    const station = local.clone().applyQuaternion(q);
+    const along = station.dot(sunDir);
+    const grad = station.addScaledVector(sunDir, -along);
+    const h = testKm ?? (along > 0 ? 10000 : (grad.length() - 1) * EARTH_M / 1000);
+    if (testKm === null) SUN.uGrad.value.copy(grad).normalize();
+    else SUN.uGrad.value.copy(up);
+
+    // Cinematic sweep: stretch the shadow edge so the far end of the station lags about 5 s.
+    const n = SUN.uGrad.value;
+    const extent = Math.abs(n.dot(right)) * stationSize.x + Math.abs(n.dot(up)) * stationSize.y
+      + Math.abs(n.dot(fwd)) * stationSize.z;
+    SUN.uStretch.value = sweep ? 13000 / Math.max(extent, 10) : 1;
+    SUN.uRamp.value = sweep ? 6 : 50;
+    SUN.uH0.value = h;
+    SUN.uUp.value.copy(up);
+    SUN.uDay.value = THREE.MathUtils.smoothstep(up.dot(sunDir), -0.25, 0.35);
+
+    sun.color.setRGB(1, 0.96, 0.9); // reddening now happens per pixel
     sun.position.copy(sunDir).multiplyScalar(200);
-    sun.intensity = 3 * lit;
+    sun.intensity = 3;
     fill.position.copy(up);
-    fill.intensity = 1.1 + 0.3 * lit; // night floor is raised so the station stays readable
+    const sunOn = THREE.MathUtils.smoothstep(h, 0, SUN.uRamp.value);
+    fill.intensity = THREE.MathUtils.lerp(1.2, 0.15, sunOn);
   }
 
   return api;

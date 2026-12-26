@@ -4,6 +4,7 @@
  * The 4K base remains bound throughout, including during a failed request.
  */
 import * as THREE from 'three';
+import { getTile, putTile, dropTile, inMemory } from './tileCache.js';
 
 const COLS = 160; // highest WMTS level, 160 x 80 tiles of 512 x 512 pixels
 const ROWS = COLS / 2;
@@ -89,6 +90,50 @@ function visiblePages(camera, height, sun, cloudShift, budget) {
   return [group(local, 0), refine(satellite, budget)];
 }
 
+// Flyby: choose tiles from where the station is, never from where the camera points.
+function stationPages(camera, sun, shift) {
+  const D = Math.PI / 180, SPLIT = { 4: 12 * D, 5: 6.5 * D, 6: 3 * D };
+  const n = camera.position.clone().normalize();
+  const lat = Math.asin(n.y), lon = Math.atan2(-n.z, n.x);
+  const local = [], remote = [];
+  // Angle from the point under the station (at longitude `at`) to the nearest part of a tile.
+  const gap = (x, y, cols, at) => {
+    const w = 2 * Math.PI / cols, cl = -Math.PI + (x + 0.5) * w, cb = Math.PI / 2 - (y + 0.5) * w;
+    const dl = Math.atan2(Math.sin(at - cl), Math.cos(at - cl));
+    const pl = cl + THREE.MathUtils.clamp(dl, -w / 2, w / 2);
+    const pb = THREE.MathUtils.clamp(lat, cb - w / 2, cb + w / 2);
+    const c = Math.sin(lat) * Math.sin(pb) + Math.cos(lat) * Math.cos(pb) * Math.cos(at - pl);
+    return { a: Math.acos(THREE.MathUtils.clamp(c, -1, 1)), w, cl, cb };
+  };
+  const visit = (level, x, y) => {
+    const cols = 20 << (level - 4), { a, w, cl, cb } = gap(x, y, cols, lon);
+    if (a > 20 * D) return; // beyond the horizon
+    const light = Math.cos(cb) * Math.cos(cl) * sun.x + Math.sin(cb) * sun.y
+      - Math.cos(cb) * Math.sin(cl) * sun.z;
+    const add = (layer, boost = 0) => remote.push({ id: `${layer}/${level}/${y}/${x}`, layer, level, cols, x, y, score: boost - a });
+    if (level === 4) { // keep the coarse L4 blanket resident so 4K holes never appear
+      if (light > -0.13 - 0.7 * w) add(DAY, 10);
+      if (light < 0.075 + 0.7 * w) add(NIGHT, 10);
+    }
+    if (level < 7 && a < SPLIT[level]) {
+      for (let j = 0; j < 4; j++) visit(level + 1, 2 * x + (j & 1), 2 * y + (j >> 1));
+      return;
+    }
+    if (level > 4) {
+      if (light > -0.13 - 0.7 * w) add(DAY);
+      if (light < 0.075 + 0.7 * w) add(NIGHT);
+    }
+  };
+  for (let y = 0; y < 10; y++) for (let x = 0; x < 20; x++) visit(4, x, y);
+  for (let y = 0; y < 4; y++) {
+    for (let x = 0; x < 8; x++) {
+      const a = Math.min(gap(x, y, 8, lon).a, gap(x, y, 8, lon + shift * 2 * Math.PI).a);
+      if (a < 20 * D) local.push({ id: `0/0/${y}/${x}`, layer: 0, level: 0, cols: 8, x, y, score: -a });
+    }
+  }
+  return [local, remote];
+}
+
 function arrayTexture(size, layers) {
   const data = new Uint8Array(size * size * 4 * layers);
   const texture = new THREE.DataArrayTexture(data, size, size, layers);
@@ -100,10 +145,16 @@ function arrayTexture(size, layers) {
   return texture;
 }
 
+// Let a frame pass after every third tile, so cached tiles don't upload all at once.
+let turn = Promise.resolve(), uploads = 0;
+const uploadTurn = () => turn = turn.then(() =>
+  ++uploads % 3 ? null : new Promise(done => requestAnimationFrame(() => done())));
+
 // Each array has a bounded LRU working set. Decoded pixels are retained for
 // context restoration. Only changed layers are uploaded on the next draw.
 class TilePool {
-  constructor(size, budget, useServer) {
+    constructor(size, budget, useServer, slots = budget) {
+    this.slots = slots;
     this.size = size;
     this.budget = budget;
     this.useServer = useServer;
@@ -119,41 +170,62 @@ class TilePool {
     this.retryAt = 0;
   }
 
-  request(pages) {
-    const selected = pages.sort((a, b) => b.score - a.score).slice(0, this.budget);
+  request(pages, limit = this.budget) {
+    const selected = pages.sort((a, b) => b.score - a.score).slice(0, Math.min(limit, this.slots));
     this.wanted = new Map(selected.map(p => [p.id, p]));
-    for (const [id, ctrl] of this.pending) {
-      if (!this.wanted.has(id)) ctrl.abort();
+    const now = performance.now();
+    for (const id of this.wanted.keys()) {
+      const p = this.resident.get(id);
+      if (p) p.used = now;
     }
+    // Off-camera downloads finish into the cache; keep only the newest 6.
+    const background = [...this.pending].filter(([id]) => !this.wanted.has(id));
+    for (const [, ctrl] of background.slice(0, -6)) ctrl.abort('dropped');
     this.pump();
   }
 
   pump() {
-    if (performance.now() < this.retryAt) return;
+    const cooling = performance.now() < this.retryAt;
     const limit = this.size === 1024 ? 2 : 4;
+    let active = [...this.pending.keys()].filter(id => this.wanted.has(id)).length;
     for (const page of this.wanted.values()) {
-      if (this.pending.size >= limit) break;
+      if (active >= limit) break;
       if (this.pending.has(page.id) || this.resident.has(page.id) || page.failed) continue;
+      if (cooling && !inMemory(pageUrl(page, this.useServer))) continue;
       const ctrl = new AbortController();
       this.pending.set(page.id, ctrl);
+      active++;
       this.download(page, ctrl);
     }
   }
 
   async download(page, ctrl) {
     const timeout = setTimeout(() => ctrl.abort(), 11000);
-    let image;
+    const url = pageUrl(page, this.useServer);
+    let image, blob, cached = false;
     try {
-      const response = await fetch(pageUrl(page, this.useServer), { signal: ctrl.signal });
-      if (!response.ok) throw new Error(`Tile ${response.status}`);
-      image = await createImageBitmap(await response.blob());
+      blob = await getTile(url);
+      cached = !!blob;
+      if (!cached) {
+        const response = await fetch(url, { signal: ctrl.signal });
+        if (!response.ok) throw new Error(`Tile ${response.status}`);
+        blob = await response.blob();
+      }
+      image = await createImageBitmap(blob);
       if (image.width !== this.canvas.width || image.height !== this.canvas.height) {
         throw new Error('Wrong satellite image dimensions');
       }
-      if (this.wanted.has(page.id)) this.install(page, image);
-      this.failures = 0;
-    } catch {
+      if (!cached) {
+        putTile(url, blob, !!page.layer); // bundled local tiles stay in memory only
+        this.failures = 0;
+      }
       if (this.wanted.has(page.id)) {
+        await uploadTurn();
+        if (this.wanted.has(page.id)) this.install(page, image, cached);
+      }
+    } catch {
+      if (cached) await dropTile(url); // damaged entry: download it again next time
+      else if (ctrl.signal.reason !== 'dropped' && this.wanted.has(page.id)) {
         this.wanted.get(page.id).failed = true;
         if (++this.failures >= 4) this.retryAt = performance.now() + 45000;
       }
@@ -165,9 +237,9 @@ class TilePool {
     }
   }
 
-  install(page, image) {
+  install(page, image,  cached) {
     let slot = this.resident.size;
-    if (slot === this.budget) {
+    if (slot === this.slots) {
       const evict = [...this.resident.values()].filter(p => !this.wanted.has(p.id))
         .sort((a, b) => a.used - b.used)[0];
       if (!evict) return;
@@ -176,7 +248,7 @@ class TilePool {
     }
     if (this.uniform.value.image.width === 1) {
       this.uniform.value.dispose();
-      this.uniform.value = arrayTexture(this.size, this.budget);
+      this.uniform.value = arrayTexture(this.size, this.slots)
     }
     const atlas = this.uniform.value;
     this.context.drawImage(image, 0, 0);
@@ -196,7 +268,7 @@ class TilePool {
     atlas.needsUpdate = true;
     const now = performance.now();
     const { id, layer, level, x, y, cols } = page;
-    this.resident.set(id, { id, layer, level, x, y, cols, slot, used: now, since: now });
+    this.resident.set(id, { id, layer, level, x, y, cols, slot, used: now, since: cached ? now - 360 : now });
     this.dirty = true;
   }
 
@@ -212,9 +284,9 @@ class TilePool {
       for (let row = top; row < top + scale; row++) {
         let k = (row * COLS + p.x * scale) * 4;
         for (let col = 0; col < scale; col++, k += 4) {
+          bytes[k + 2] = bytes[k] ? 255 : fade;
           bytes[k] = p.slot + 1;
           bytes[k + 1] = p.cols;
-          bytes[k + 2] = fade;
         }
       }
     }
@@ -223,14 +295,15 @@ class TilePool {
 
 export function createDetail(useServer) {
   const small = (navigator.deviceMemory ?? 8) <= 4 || matchMedia('(pointer:coarse)').matches;
-  const local = new TilePool(1024, small ? 6 : 10, false);
-  const nasa = new TilePool(512, small ? 28 : 48, useServer);
+  const local = new TilePool(1024, small ? 6 : 10, false, small ? 8 : 16);
+  const nasa = new TilePool(512, small ? 28 : 48, useServer, small ? 40 : 128);
   const bytes = new Uint8Array(COLS * ROWS * 3 * 4);
   const pages = new THREE.DataTexture(bytes, COLS, ROWS * 3);
   pages.needsUpdate = true;
   const previous = new THREE.Matrix4();
+    const facing = new THREE.Vector3(), plannedFacing = new THREE.Vector3();
   let changedAt = 0, plannedAt = -Infinity, near = false, continuous = false;
-
+  
   function update(camera, height, sun, shift, now) {
     if (camera.position.length() >= 2.55) {
       if (near) {
@@ -248,13 +321,17 @@ export function createDetail(useServer) {
       previous.copy(view);
     }
     // Wait for wheel/preset motion to settle before starting network requests.
+    facing.setFromMatrixColumn(camera.matrixWorld, 2).normalize();
+    const turned = now - plannedAt > 150 && facing.dot(plannedFacing) < 0.978; // about 12 degrees
     const due = continuous ? now - plannedAt > 1000
       : now - changedAt > 130 && (changedAt > plannedAt || now - plannedAt > 4000);
     if (due) {
-      const [base, remote] = visiblePages(camera, height, sun, shift, nasa.budget);
-      local.request(base);
-      nasa.request(remote);
+      const [base, remote] = continuous ? stationPages(camera, sun, shift)
+        : visiblePages(camera, height, sun, shift, nasa.budget);
+      local.request(base, continuous ? local.slots : local.budget);
+      nasa.request(remote, continuous ? nasa.slots : nasa.budget);
       plannedAt = now;
+      plannedFacing.copy(facing);
     }
     if (!local.dirty && !nasa.dirty) return false;
     bytes.fill(0);
@@ -292,6 +369,7 @@ export function createDetail(useServer) {
     dispose() {
       for (const pool of [local, nasa]) {
         pool.request([]);
+        for (const ctrl of pool.pending.values()) ctrl.abort('dropped');
         pool.uniform.value.dispose();
       }
       pages.dispose();
