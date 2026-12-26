@@ -148,7 +148,7 @@ export function createFlyby({ camera, canvas, composer }) {
     modelRequested = true;
     const loader = new GLTFLoader(new THREE.LoadingManager()); // never touches your loading bar
     loader.setMeshoptDecoder(MeshoptDecoder);
-    loader.load(new URL('../../models/iss.glb', import.meta.url).href, ({ scene: model }) => {
+    loader.load(new URL('./models/iss.glb', import.meta.url).href, ({ scene: model }) => {
       model.rotation.copy(MODEL_ROT);
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
