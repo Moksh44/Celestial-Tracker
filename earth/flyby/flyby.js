@@ -186,7 +186,11 @@ export function createFlyby({ camera, canvas, composer }) {
           if (Date.now() - countryAt > 10000) {
             countryAt = Date.now();
             getJSON(`/api/location?lat=${d.latitude}&lon=${d.longitude}`)
-              .then(l => Object.assign(telemetry, { country: l.country, nearest: l.nearest }))
+              .then(l => {
+                if (id !== run) return;
+                Object.assign(telemetry, { country: l.country, nearest: l.nearest });
+                window.dispatchEvent(new CustomEvent('flyby:telemetry', { detail: { ...telemetry } }));
+              })
               .catch(() => {});
           }
           window.dispatchEvent(new CustomEvent('flyby:telemetry', { detail: { ...telemetry } }));
@@ -206,23 +210,35 @@ export function createFlyby({ camera, canvas, composer }) {
     listeners = new AbortController();
     const opt = { signal: listeners.signal };
     const points = new Map();
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
     let pinch = 0;
+    let tap = null;
+
     const zoomBy = v => { zoomTarget = clamp(zoomTarget + v, 0, 1); };
     canvas.addEventListener('wheel', e => { e.preventDefault(); zoomBy(e.deltaY * 0.001); },
       { ...opt, passive: false });
+
     canvas.addEventListener('pointerdown', e => {
       points.set(e.pointerId, [e.clientX, e.clientY]);
       canvas.setPointerCapture(e.pointerId);
       pinch = 0;
+      tap = points.size === 1
+        ? { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false }
+        : null;
     }, opt);
+
     canvas.addEventListener('pointermove', e => {
       const p = points.get(e.pointerId);
       if (!p) return;
       const dx = e.clientX - p[0], dy = e.clientY - p[1];
       points.set(e.pointerId, [e.clientX, e.clientY]);
+      if (tap && e.pointerId === tap.id && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) {
+        tap.moved = true;
+      }
       if (points.size === 1) {
-        yaw -= dx * 0.004;
-        pitch = clamp(pitch + dy * 0.004, -1.48, 1.48);
+        yaw += dx * 0.004;
+        pitch = clamp(pitch - dy * 0.004, -1.48, 1.48);
       } else {
         const [m, n] = [...points.values()];
         const d = Math.hypot(m[0] - n[0], m[1] - n[1]);
@@ -230,9 +246,29 @@ export function createFlyby({ camera, canvas, composer }) {
         pinch = d;
       }
     }, opt);
-    for (const type of ['pointerup', 'pointercancel']) {
-      canvas.addEventListener(type, e => { points.delete(e.pointerId); pinch = 0; }, opt);
-    }
+
+    canvas.addEventListener('pointerup', e => {
+      if (tap && e.pointerId === tap.id && !tap.moved && holder.visible) {
+        const rect = canvas.getBoundingClientRect();
+        ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        holder.updateWorldMatrix(true, true);
+        cam.updateMatrixWorld();
+        raycaster.setFromCamera(ndc, cam);
+        if (raycaster.intersectObject(holder, true).length > 0) {
+          window.dispatchEvent(new CustomEvent('flyby:toggle-hud'));
+        }
+      }
+      if (tap && e.pointerId === tap.id) tap = null;
+      points.delete(e.pointerId);
+      pinch = 0;
+    }, opt);
+
+    canvas.addEventListener('pointercancel', e => {
+      if (tap && e.pointerId === tap.id) tap = null;
+      points.delete(e.pointerId);
+      pinch = 0;
+    }, opt);
   }
 
   /** Resolves true once live data has arrived and the flyby camera is in charge. */
@@ -255,7 +291,10 @@ export function createFlyby({ camera, canvas, composer }) {
     abort?.abort(); listeners?.abort();
     sample = offset = null;
     api.active = pass.enabled = false;
-    telemetry.status = 'idle';
+    Object.assign(telemetry, {
+      lat: null, lon: null, altKm: null, velKmh: null,
+      country: null, nearest: null, timestamp: null, status: 'idle'
+    });
   }
 
   const up = new THREE.Vector3(), fwd = new THREE.Vector3(), right = new THREE.Vector3();

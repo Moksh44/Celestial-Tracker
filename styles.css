@@ -46,12 +46,12 @@ body { margin: 0; overflow: hidden; background-color: #000; }
 /* Deep Space Label */
 #deep-space-label {
   position: fixed;
-  bottom: clamp(12px, 2vh, 20px);
-  right: clamp(12px, 2vw, 20px);
+  bottom: clamp(12px, 1.5vh, 16px);
+  right: clamp(12px, 1.5vw, 16px);
   font-family: var(--font-mono);
-  font-size: clamp(11px, 1.8vw, 20px);
+  font-size: clamp(10px, 1.3vw, 16px);
   color: rgba(255, 255, 255, 0.8);
-  letter-spacing: clamp(2px, 0.5vw, 4px);
+  letter-spacing: clamp(1.5px, 0.35vw, 3px);
   z-index: 100;
   text-transform: lowercase;
   pointer-events: none;
@@ -67,39 +67,35 @@ body { margin: 0; overflow: hidden; background-color: #000; }
 
 #live-widget {
   position: fixed;
-  left: clamp(12px, 2vw, 20px);
-  bottom: clamp(12px, 2vh, 20px);
+  left: clamp(12px, 1.5vw, 16px);
+  bottom: clamp(12px, 1.5vh, 16px);
   z-index: 10;
-  font-family: var(--font-mono);
-  font-size: clamp(0.65rem, 1.8vw, 1.1rem);
-  letter-spacing: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   pointer-events: none;
 }
 
-.live-row {
-  display: flex;
-  align-items: center;
-  gap: clamp(5px, 1vw, 6px);
-}
-
 .live-dot {
-  width:  clamp(8px, 1.5vw, 14px);
-  height: clamp(8px, 1.5vw, 14px);
+  display: block;
+  width: clamp(9px, 1.2vw, 12px);
+  height: clamp(9px, 1.2vw, 12px);
   border-radius: 50%;
   background: currentColor;
-  flex-shrink: 0;
 }
 
-.live-status-text {
-  font-size: clamp(0.6rem, 1.5vw, 0.9rem);
-  letter-spacing: clamp(1.5px, 0.5vw, 2.4px);
-  font-weight: bold;
-  opacity: 0.9;
-}
-
-#live-widget.active   { color: #00ff66; }
+#live-widget.active    { color: #00ff66; }
 #live-widget.rebooting { color: #ff9900; }
 #live-widget.inactive  { color: #ff3333; }
+
+#live-widget.rebooting .live-dot {
+  animation: liveDotBlink 1.8s ease-in-out infinite;
+}
+
+@keyframes liveDotBlink {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.2; }
+}
 
 #ui-controls{
   position: fixed;
@@ -1242,11 +1238,83 @@ background: rgba(232, 232, 232, 0.02);
   text-align: center;
 }
 
-/* Lift strip above LIVE widget & Deep Space label on narrow/tablet screens */
-@media (max-width: 960px) {
-  #bh-info-panel {
-    bottom: 56px;
-  }
+/* ISS Flyby Telemetry Strip */
+#flyby-info-panel {
+  position: fixed;
+  bottom: clamp(12px, 1.5vh, 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 68px);
+  display: none;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+#flyby-info-panel.visible {
+  opacity: 1;
+}
+
+.flyby-hud-stats {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+}
+
+.flyby-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 clamp(5px, 1.6vw, 22px);
+  position: relative;
+  min-width: 0;
+}
+
+/* Vertical divider only between items */
+.flyby-stat + .flyby-stat::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 15%;
+  height: 70%;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.flyby-stat-label {
+  color: rgba(255, 255, 255, 0.52);
+  font-size: clamp(6.5px, 1vw, 9.5px);
+  letter-spacing: clamp(0.6px, 0.16vw, 1.8px);
+  text-transform: uppercase;
+  margin-bottom: 3px;
+  white-space: nowrap;
+}
+
+.flyby-stat-value {
+  color: #ffffff;
+  font-size: clamp(8.5px, 1.35vw, 13px);
+  font-weight: bold;
+  letter-spacing: clamp(0.2px, 0.08vw, 0.8px);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.flyby-stat-unit {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.82em;
+  font-weight: normal;
+  margin-left: 2px;
+}
+
+.flyby-stat-over .flyby-stat-value {
+  max-width: clamp(64px, 15vw, 210px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 :fullscreen #btn-toggle-ui,
@@ -1446,9 +1514,9 @@ background: rgba(232, 232, 232, 0.02);
   }
 
   #left-action-stack {
-  left: 10px;
-  bottom: 196px;
-}
+    left: 10px;
+    bottom: 196px;
+  }
 
   #inspect-dashboard.dashboard-minimized .maximized-panel {
     display: none !important;
@@ -1658,6 +1726,46 @@ background: rgba(232, 232, 232, 0.02);
   }
 
   .bh-stat-value {
+    font-size: 10px;
+  }
+
+  #flyby-info-panel {
+    bottom: clamp(12px, 1.5vh, 16px);
+    width: 92vw;
+    max-width: 92vw;
+  }
+
+  .flyby-hud-stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    row-gap: 8px;
+    width: 100%;
+  }
+
+  .flyby-stat {
+    padding: 0 4px;
+  }
+
+  .flyby-stat + .flyby-stat::before {
+    display: none;
+  }
+
+  .flyby-stat-over {
+    grid-column: 1 / -1;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  .flyby-stat-over .flyby-stat-value {
+    max-width: calc(100vw - 80px);
+  }
+
+  .flyby-stat-label {
+    font-size: 7.5px;
+    letter-spacing: 1px;
+  }
+
+  .flyby-stat-value {
     font-size: 10px;
   }
 }

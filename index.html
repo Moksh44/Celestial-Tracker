@@ -34,11 +34,7 @@
 
   <!-- Live widget -->
   <div id="live-widget" class="rebooting">
-    <div class="live-row">
       <span class="live-dot"></span>
-      <span class="live-text">LIVE</span>
-    </div>
-    <div class="live-status-text">REBOOTING</div>
   </div>
 
   <!-- Toggle button / UI Controls -->
@@ -275,7 +271,6 @@
     }
   </script>
 
-  <script type="module" src="./main.js"></script>
   <div id="hud-container"></div>
 
   <!-- Pulsar Info Panel -->
@@ -392,6 +387,34 @@
       </div>
     </div>
   </div>
+
+  <!-- ISS Flyby Telemetry -->
+    <div id="flyby-info-panel">
+      <div class="flyby-hud-stats">
+        <div class="flyby-stat">
+          <span class="flyby-stat-label">LAT</span>
+          <span class="flyby-stat-value" id="flyby-lat">--</span>
+        </div>
+        <div class="flyby-stat">
+          <span class="flyby-stat-label">LON</span>
+          <span class="flyby-stat-value" id="flyby-lon">--</span>
+        </div>
+        <div class="flyby-stat">
+          <span class="flyby-stat-label">ALT</span>
+          <span class="flyby-stat-value"><span id="flyby-alt">--</span><span class="flyby-stat-unit">km</span></span>
+        </div>
+        <div class="flyby-stat">
+          <span class="flyby-stat-label">VEL</span>
+          <span class="flyby-stat-value"><span id="flyby-vel">--</span><span class="flyby-stat-unit">km/h</span></span>
+        </div>
+        <div class="flyby-stat flyby-stat-over">
+          <span class="flyby-stat-label">Location</span>
+          <span class="flyby-stat-value" id="flyby-country">--</span>
+        </div>
+      </div>
+  </div>
+
+  <script type="module" src="./main.js"></script>
 
 </body>
 </html>

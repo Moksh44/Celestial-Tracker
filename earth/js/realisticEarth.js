@@ -93,8 +93,9 @@ function adaptFragment(src, kind) {
     s = swap(s, 'float mu = dot(N, uSunDir);', 'float mu = mix(dot(N, uSunDir), 1.0, uStudio);', 'earth mu');
     s = swap(s, 'pow(max(dot(normal, uSunDir), 0.0), 0.78)', 'mix(pow(max(dot(normal, uSunDir), 0.0), 0.78), 1.0, uStudio)', 'irradiance');
     s = swap(s, '* uCloudsOn * smoothstep(0.0, 0.18, mu);', '* uCloudsOn * smoothstep(0.0, 0.18, mu) * (1.0 - uStudio);', 'cloud shadow');
+    s = swap(s, 'mu * mu + 0.012036', 'mu * mu + 0.003603', 'cloud shadow height');
     s = swap(s, 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42);', 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42) * uLightsOn * uLightsFade / (1.0 + 2.5 * uFlyby * max(energy - 0.15, 0.0));', 'lights');
-    s = swap(s, 'vec3 dark = vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036);', 'vec3 dark = (vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036)) * uNightAmbient * (1.0 + 1.6 * uFlyby);', 'night ambient');
+    s = swap(s, 'vec3 dark = vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036);', 'vec3 dark = (vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036)) * uNightAmbient;', 'night ambient');
     s = swap(s, 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn;', 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn * uNightAmbient;', 'night haze');
     s = swap(s, '* air * (1.0 - 0.48 * close);', '* air * (1.0 - 0.48 * close) * mix(0.15, 1.0, uAtmoFade);', 'limb rim fade');
     s = swap(s, '* (1.0 - 0.58 * cloud) * uAtmoOn;', '* (1.0 - 0.58 * cloud) * uAtmoOn * mix(0.10, 1.0, uAtmoFade);', 'twilight fade');
@@ -113,10 +114,13 @@ function adaptFragment(src, kind) {
   } else if (kind === 'clouds') {
     s = swap(s, 'float mu = dot(N, uSunDir);', 'float mu = mix(dot(N, uSunDir), 1.0, uStudio);', 'cloud mu');
     s = swap(s, '* 0.17 * density * uAtmoOn;', '* 0.17 * density * uAtmoOn * mix(0.10, 1.0, uAtmoFade);', 'cloud twilight fade');
-    s = swap(s, 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical;', 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical * uNightAmbient * (1.0 + 0.4 * uFlyby);', 'cloud night');
+    s = swap(s, 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical;', 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical * uNightAmbient;', 'cloud night');
     s = swap(s, 'float density = smoothstep(0.055, 0.97, raw);', 'float density = smoothstep(mix(0.055, 0.13, uFlyby), mix(0.97, 0.87, uFlyby), raw);', 'flyby cloud edges');
     s = swap(s, '* close * 1.75 *', '* close * (1.75 + 0.9 * uFlyby) *', 'flyby cloud grain');
-    s = swap(s, 'gl_FragColor = vec4(col, alpha);', 'gl_FragColor = vec4(earthOut(col), alpha);', 'cloud out');
+    s = swap(s, 'gl_FragColor = vec4(col, alpha);',
+      'float limbR = length(cross(uCamLocal, normalize(vPos - uCamLocal)));\n' +
+      '    alpha *= 1.0 - smoothstep(0.9997, 1.0006, limbR);\n' +
+      '    gl_FragColor = vec4(earthOut(col), alpha);', 'cloud out');
   } else {
     s = swap(s, 'float mu = dot(normalize(tangent), uSunDir);', 'float mu = mix(dot(normalize(tangent), uSunDir), 1.0, uStudio);', 'atmo mu');
     s = swap(s, 'float h = altitude * (1.0 + close * 0.9);', 'float h = altitude * (1.0 + close * 0.9) / uAtmoWidth;', 'atmo width');
@@ -213,7 +217,7 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
   };
   const makeHigh = () => (geos.high = {
     surf: new THREE.SphereGeometry(1, seg[0], seg[1]),
-    cloud: new THREE.SphereGeometry(1.006, seg[0], seg[1]),
+    cloud: new THREE.SphereGeometry(1.0018, seg[0], seg[1]),
     atmo: new THREE.SphereGeometry(1.045, seg[2], seg[3]),
   });
 

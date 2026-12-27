@@ -301,7 +301,6 @@ export function createDetail(useServer) {
   const pages = new THREE.DataTexture(bytes, COLS, ROWS * 3);
   pages.needsUpdate = true;
   const previous = new THREE.Matrix4();
-    const facing = new THREE.Vector3(), plannedFacing = new THREE.Vector3();
   let changedAt = 0, plannedAt = -Infinity, near = false, continuous = false;
   
   function update(camera, height, sun, shift, now) {
@@ -321,8 +320,6 @@ export function createDetail(useServer) {
       previous.copy(view);
     }
     // Wait for wheel/preset motion to settle before starting network requests.
-    facing.setFromMatrixColumn(camera.matrixWorld, 2).normalize();
-    const turned = now - plannedAt > 150 && facing.dot(plannedFacing) < 0.978; // about 12 degrees
     const due = continuous ? now - plannedAt > 1000
       : now - changedAt > 130 && (changedAt > plannedAt || now - plannedAt > 4000);
     if (due) {
@@ -331,7 +328,6 @@ export function createDetail(useServer) {
       local.request(base, continuous ? local.slots : local.budget);
       nasa.request(remote, continuous ? nasa.slots : nasa.budget);
       plannedAt = now;
-      plannedFacing.copy(facing);
     }
     if (!local.dirty && !nasa.dirty) return false;
     bytes.fill(0);

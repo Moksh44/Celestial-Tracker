@@ -487,11 +487,14 @@ async function enterFlyby() {
   camera.near = 0.01; camera.fov = 60; camera.updateProjectionMatrix();
   earthVisuals.setContinuousDetail(true);
   setCursor('default');
+  updateFlybyInfo(flyby.telemetry);
+  showFlybyInfo();
 }
 
 function exitFlyby() {
   if (!flybySaved) return;
   flyby.stop();
+  hideFlybyInfo();
   const s = flybySaved, pos = planetMeshes.earth.getWorldPosition(new THREE.Vector3());
   s.els.forEach(([e, d]) => e.style.display = d);
   s.objs.forEach(([o, v]) => o.visible = v);
@@ -504,6 +507,62 @@ function exitFlyby() {
   earthVisuals.setContinuousDetail(false);
   flybySaved = null;
 }
+
+function updateFlybyInfo(t) {
+  if (!t) return;
+  const latEl = document.getElementById('flyby-lat');
+  const lonEl = document.getElementById('flyby-lon');
+  const altEl = document.getElementById('flyby-alt');
+  const velEl = document.getElementById('flyby-vel');
+  const countryEl = document.getElementById('flyby-country');
+
+  if (latEl && t.lat != null) {
+    latEl.textContent = `${Math.abs(t.lat).toFixed(2)}°${t.lat >= 0 ? 'N' : 'S'}`;
+  }
+  if (lonEl && t.lon != null) {
+    lonEl.textContent = `${Math.abs(t.lon).toFixed(2)}°${t.lon >= 0 ? 'E' : 'W'}`;
+  }
+  if (altEl && t.altKm != null) {
+    altEl.textContent = t.altKm.toFixed(1);
+  }
+  if (velEl && t.velKmh != null) {
+    velEl.textContent = Math.round(t.velKmh).toLocaleString();
+  }
+  if (countryEl) {
+    countryEl.textContent = t.country || t.nearest || '--';
+  }
+}
+
+function showFlybyInfo() {
+  const panel = document.getElementById('flyby-info-panel');
+  if (!panel) return;
+  panel.style.display = 'flex';
+  requestAnimationFrame(() => panel.classList.add('visible'));
+}
+
+function hideFlybyInfo() {
+  const panel = document.getElementById('flyby-info-panel');
+  if (!panel) return;
+  panel.classList.remove('visible');
+  panel.style.display = 'none';
+}
+
+function toggleFlybyInfo() {
+  const panel = document.getElementById('flyby-info-panel');
+  if (!panel) return;
+  const isShown = panel.style.display === 'flex';
+  panel.style.display = isShown ? 'none' : 'flex';
+  panel.classList.toggle('visible', !isShown);
+}
+
+window.addEventListener('flyby:telemetry', (e) => {
+  if (flyby.active) updateFlybyInfo(e.detail);
+});
+
+window.addEventListener('flyby:toggle-hud', () => {
+  if (flyby.active) toggleFlybyInfo();
+});
+
 document.getElementById('btn-flyby')?.addEventListener('click', enterFlyby);
 
 function exitInspect() {
@@ -1628,7 +1687,6 @@ document.getElementById('btn-toggle-ui')?.addEventListener('click', () => {
 
 
 const liveWidget = document.getElementById('live-widget');
-const liveStatusText = liveWidget?.querySelector('.live-status-text');
 
 let lastSuccessMs = 0;
 let everSucceeded = false;
@@ -1637,13 +1695,6 @@ function setLiveState(state){
   if (!liveWidget) return;
   liveWidget.classList.remove('active','rebooting','inactive');
   liveWidget.classList.add(state);
-
-  const textMap = {
-    active: 'ONLINE',
-    rebooting: 'REBOOTING',
-    inactive: 'OFFLINE'
-  };
-  if (liveStatusText) liveStatusText.textContent = textMap[state];
 }
 
 setLiveState('rebooting');
