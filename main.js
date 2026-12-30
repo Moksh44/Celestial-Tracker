@@ -8,6 +8,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { attachRealisticEarth } from './earth/js/realisticEarth.js';
 import { attachRealisticMercury } from './mercury/js/realisticMercury.js';
+import { attachRealisticVenus } from './venus/js/realisticVenus.js';
 
 const loadingScreen = document.getElementById('loading-screen');
 const progressBar = document.getElementById('loading-progress');
@@ -262,6 +263,7 @@ const earthAltEl = document.getElementById('info-earth-altitude');
 const earthDetEl = document.getElementById('info-earth-detail');
 let _lastAltUpdate = 0;
 let mercuryVisuals = null;
+let venusVisuals = null;
 
 const PLANET_SPIN_RATES = {
   mercury: (6.1385025 * Math.PI / 180) / 86400,
@@ -429,7 +431,7 @@ function enterInspect(targetMesh) {
   updatePinButtonState();
 
 
-  if (bodyName === 'earth' || bodyName === 'mercury') {
+  if (bodyName === 'earth' || bodyName === 'mercury' || bodyName === 'venus') {
     inspectRadius = targetMesh.userData.currentVisualScale;
     controls.minDistance = inspectRadius * EARTH_MIN_DIST_R;
   } else {
@@ -1351,7 +1353,7 @@ function updateDashboardInfo(name, data) {
   }
 
 
-  if (name === 'mercury') {
+  if (name === 'mercury' || name === 'venus') {
     document.getElementById('row-altitude').style.display = 'block';
     document.getElementById('row-detail').style.display = 'block';
   }
@@ -2236,7 +2238,7 @@ async function addBody(name, colorHex, size, extraScale = 1) {
       emissiveIntensity: 0
     });
 
-    if (name !== 'earth' && name !== 'mercury') {
+    if (name !== 'earth' && name !== 'mercury' && name !== 'venus') {
       textureLoader.load(
         `${ASSET_BASE}/textures/${name}.jpg`,
         (tex) => {
@@ -2303,6 +2305,24 @@ async function addBody(name, colorHex, size, extraScale = 1) {
         .catch(err => {
           console.warn('Realistic Mercury failed, keeping basic Mercury:', err);
           textureLoader.load(`${ASSET_BASE}/textures/mercury.jpg`, tex => {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            const mat = planetMesh.userData.standardMat || planetMesh.material;
+            mat.map = tex;
+            mat.needsUpdate = true;
+          });
+        });
+    }
+
+    if (name === 'venus') {
+      attachRealisticVenus(planetMesh, { renderer, sceneScale: SCENE_SCALE, isLowTier, lightingMode: currentLightingMode })
+        .then(api => {
+          venusVisuals = api;
+          window.venusVisuals = api;
+          api.setLightingMode(currentLightingMode);
+        })
+        .catch(err => {
+          console.warn('Realistic Venus failed, keeping basic Venus:', err);
+          textureLoader.load(`${ASSET_BASE}/textures/venus.jpg`, tex => {
             tex.colorSpace = THREE.SRGBColorSpace;
             const mat = planetMesh.userData.standardMat || planetMesh.material;
             mat.map = tex;
@@ -2671,6 +2691,7 @@ function applyLightingMode(modeName) {
   const mode = LIGHTING_PRESETS[modeName];
   currentLightingMode = modeName;
   mercuryVisuals?.setLightingMode(modeName);
+  venusVisuals?.setLightingMode(modeName);
   earthVisuals?.setLightingMode(modeName);
 
   const allMeshes = [...Object.values(planetMeshes)];
@@ -3148,7 +3169,8 @@ function animate() {
 
   const inspectedName = isInspecting ? inspectTarget?.userData?.name : null;
   const inspectedVisuals = inspectedName === 'earth' ? earthVisuals
-    : inspectedName === 'mercury' ? mercuryVisuals : null;
+    : inspectedName === 'mercury' ? mercuryVisuals 
+    : inspectedName === 'venus' ? venusVisuals : null;
   if (inspectedVisuals) {
     const dR = camera.position.distanceTo(controls.target) / inspectRadius;
     controls.rotateSpeed = THREE.MathUtils.clamp(0.34 * (dR - 1), 0.07, 1.0);
@@ -3169,8 +3191,9 @@ function animate() {
     updateRingShadowUniforms('neptune');
   }
 
-  earthVisuals?.update(camera);
   mercuryVisuals?.update(camera);
+  venusVisuals?.update(camera);
+  earthVisuals?.update(camera);
 
   const t = performance.now();
   if (inspectedVisuals && t - _lastAltUpdate > 100) {
