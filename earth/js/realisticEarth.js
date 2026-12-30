@@ -94,19 +94,18 @@ function adaptFragment(src, kind) {
     s = swap(s, 'pow(max(dot(normal, uSunDir), 0.0), 0.78)', 'mix(pow(max(dot(normal, uSunDir), 0.0), 0.78), 1.0, uStudio)', 'irradiance');
     s = swap(s, '* uCloudsOn * smoothstep(0.0, 0.18, mu);', '* uCloudsOn * smoothstep(0.0, 0.18, mu) * (1.0 - uStudio);', 'cloud shadow');
     s = swap(s, 'mu * mu + 0.012036', 'mu * mu + 0.003603', 'cloud shadow height');
-    s = swap(s, 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42);', 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42) * uLightsOn * uLightsFade / (1.0 + 2.5 * uFlyby * max(energy - 0.15, 0.0));', 'lights');
+    s = swap(s, 'vec3 lights = gold * energy * gain * (1.0 - cloud * 0.65) * pow(nv, 0.42);', 'vec3 lights = gold * energy * gain * (1.0 - cloud * mix(0.65, 0.45, uFlyby)) * pow(nv, 0.42) * uLightsOn * uLightsFade / (1.0 + 0.8 * uFlyby * max(energy - 0.15, 0.0));', 'lights');
+    s = swap(s, 'vec3 gold = mix(vec3(1.0, 0.36, 0.064), vec3(1.0, 0.63, 0.28),',
+      'vec3 gold = mix(mix(vec3(1.0, 0.36, 0.064), vec3(1.0, 0.50, 0.17), close), mix(vec3(1.0, 0.63, 0.28), vec3(1.0, 0.80, 0.52), close),', 'light colour');
     s = swap(s, 'vec3 dark = vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036);', 'vec3 dark = (vec3(0.0035, 0.0065, 0.0125) + albedo * vec3(0.019, 0.026, 0.036)) * uNightAmbient;', 'night ambient');
     s = swap(s, 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn;', 'surface += vec3(0.004, 0.012, 0.036) * haze * (1.0 - air) * uAtmoOn * uNightAmbient;', 'night haze');
     s = swap(s, '* air * (1.0 - 0.48 * close);', '* air * (1.0 - 0.48 * close) * mix(0.15, 1.0, uAtmoFade);', 'limb rim fade');
     s = swap(s, '* (1.0 - 0.58 * cloud) * uAtmoOn;', '* (1.0 - 0.58 * cloud) * uAtmoOn * mix(0.10, 1.0, uAtmoFade);', 'twilight fade');
     s = swap(s, 'emission = mix(emission, pow(luminance(cities.rgb), 2.2), coverage * cities.a);',
-      'float tileLum = luminance(cities.rgb);\n' +
-      '      float tileWarm = cities.r - cities.b;\n' +
-      '      float tileTrust = max(smoothstep(uTileFloor, uTileFloor + 0.20, tileLum),\n' +
-      '                            smoothstep(-0.08, 0.04, tileWarm) * smoothstep(uTileFloor - 0.05, uTileFloor + 0.04, tileLum));\n' +
-      '      emission = mix(emission, pow(tileLum, 2.2) * mix(1.0, tileTrust, uSharp), coverage * cities.a * mix(mix(1.0, tileTrust, uLightGate), 1.0, uSharp));', 'tile lights');
+      'float v = luminance(cities.rgb);\n' +
+      '      emission = mix(emission, pow(max(v, 1e-5), 1.2) * smoothstep(0.0, 0.08, v), coverage * cities.a);', 'tile lights');
   
-      s = swap(s, 'smoothstep(0.10, 0.36, nv);', 'smoothstep(0.10, mix(0.36, 0.22, uSharp), nv);', 'tile range');
+      s = swap(s, 'smoothstep(0.10, 0.36, nv);', 'smoothstep(0.10, mix(0.36, 0.22, uFlyby), nv);', 'tile range');
       s = swap(s, 'float energy = pow(max(emission - 0.0064, 0.0), 0.82);',
       'float energy = pow(max(emission - uLightFloor, 0.0), 0.82);', 'light floor');
     // alpha = bloom weight (only city lights bloom; the tracker bloom pass reads it)
@@ -117,6 +116,7 @@ function adaptFragment(src, kind) {
     s = swap(s, 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical;', 'col += vec3(0.0048, 0.0125, 0.027) * (1.0 - light) * optical * uNightAmbient;', 'cloud night');
     s = swap(s, 'float density = smoothstep(0.055, 0.97, raw);', 'float density = smoothstep(mix(0.055, 0.13, uFlyby), mix(0.97, 0.87, uFlyby), raw);', 'flyby cloud edges');
     s = swap(s, '* close * 1.75 *', '* close * (1.75 + 0.9 * uFlyby) *', 'flyby cloud grain');
+    s = swap(s, 'mix(0.35, 0.98, light)', 'mix(0.20, 0.98, light)', 'night cloud thickness');
     s = swap(s, 'gl_FragColor = vec4(col, alpha);',
       'float limbR = length(cross(uCamLocal, normalize(vPos - uCamLocal)));\n' +
       '    alpha *= 1.0 - smoothstep(0.9997, 1.0006, limbR);\n' +
@@ -302,7 +302,7 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
     localCam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
     localCam.aspect = camera.aspect;
     if (!detailOn) localCam.position.set(0, 0, 1e3);             // forces "far": releases all tiles
-    detail.update(localCam, renderer.domElement.height, sunDir, shared.uCloudShift.value, performance.now());
+    detail.update(localCam, renderer.domElement.height, sunDir, shared.uCloudShift.value, performance.now(), shared.uStudio.value > 0.5);
     status = detail.description();
   }
 
@@ -323,7 +323,7 @@ export async function attachRealisticEarth(mesh, { renderer, isLowTier = false, 
       detail.setContinuous(on);
       shared.uSharp.value = 0;
       shared.uFlyby.value = on ? 1 : 0;
-      shared.uBloomK.value = on ? 0.0 : 0.35;
+      shared.uBloomK.value = on ? 0.10 : 0.35;
     },
     /* lighting */
     setLightingMode,

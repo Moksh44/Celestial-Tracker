@@ -18,7 +18,7 @@ function pageUrl(page, useServer) {
   if (useServer) return `/api/tiles/${layer === DAY ? 'day' : 'night'}/${path}`;
   return layer === DAY
     ? `${GIBS}BlueMarble_ShadedRelief/default/500m/${path}.jpeg`
-    : `${GIBS}VIIRS_Black_Marble/default/2016-01-01/500m/${path}.png`;
+    : `${GIBS}VIIRS_Night_Lights/default/2016-01-01/500m/${path}.png`;
 }
 
 function group(samples, level) {
@@ -59,7 +59,7 @@ function refine(samples, budget) {
   return leaves;
 }
 
-function visiblePages(camera, height, sun, cloudShift, budget) {
+function visiblePages(camera, height, sun, cloudShift, budget, studio) {
   const local = [], satellite = [];
   const origin = camera.position, outside = origin.lengthSq() - 1;
   const ray = new THREE.Vector3(), hit = new THREE.Vector3();
@@ -82,7 +82,7 @@ function visiblePages(camera, height, sun, cloudShift, budget) {
 
       const resolution = 2 * Math.PI * focal / distance * (0.95 + 0.45 * cosine);
       if (resolution < 8400 || cosine < 0.12) continue;
-      const light = hit.dot(sun);
+      const light = studio ? 1 : hit.dot(sun);
       if (light > -0.13) satellite.push({ u, v, resolution, weight, layer: DAY });
       if (light < 0.075) satellite.push({ u, v, resolution, weight, layer: NIGHT });
     }
@@ -91,8 +91,8 @@ function visiblePages(camera, height, sun, cloudShift, budget) {
 }
 
 // Flyby: choose tiles from where the station is, never from where the camera points.
-function stationPages(camera, sun, shift) {
-  const D = Math.PI / 180, SPLIT = { 4: 12 * D, 5: 6.5 * D, 6: 3 * D };
+function stationPages(camera, sun, shift, split5, studio) {
+  const D = Math.PI / 180, SPLIT = { 4: 12 * D, 5: split5 * D, 6: 3 * D };
   const n = camera.position.clone().normalize();
   const lat = Math.asin(n.y), lon = Math.atan2(-n.z, n.x);
   const local = [], remote = [];
@@ -108,7 +108,7 @@ function stationPages(camera, sun, shift) {
   const visit = (level, x, y) => {
     const cols = 20 << (level - 4), { a, w, cl, cb } = gap(x, y, cols, lon);
     if (a > 20 * D) return; // beyond the horizon
-    const light = Math.cos(cb) * Math.cos(cl) * sun.x + Math.sin(cb) * sun.y
+    const light = studio ? 1 : Math.cos(cb) * Math.cos(cl) * sun.x + Math.sin(cb) * sun.y
       - Math.cos(cb) * Math.sin(cl) * sun.z;
     const add = (layer, boost = 0) => remote.push({ id: `${layer}/${level}/${y}/${x}`, layer, level, cols, x, y, score: boost - a });
     if (level === 4) { // keep the coarse L4 blanket resident so 4K holes never appear
@@ -251,6 +251,8 @@ class TilePool {
       this.uniform.value = arrayTexture(this.size, this.slots)
     }
     const atlas = this.uniform.value;
+    this.context.fillStyle = '#000';
+    this.context.fillRect(0, 0, this.canvas.width, this.canvas.height);
     this.context.drawImage(image, 0, 0);
     const pixels = this.context.getImageData(0, 0, image.width, image.height).data;
     const stride = this.size * this.size * 4;
@@ -303,7 +305,7 @@ export function createDetail(useServer) {
   const previous = new THREE.Matrix4();
   let changedAt = 0, plannedAt = -Infinity, near = false, continuous = false;
   
-  function update(camera, height, sun, shift, now) {
+  function update(camera, height, sun, shift, now, studio) {
     if (camera.position.length() >= 2.55) {
       if (near) {
         local.request([]);
@@ -323,8 +325,8 @@ export function createDetail(useServer) {
     const due = continuous ? now - plannedAt > 1000
       : now - changedAt > 130 && (changedAt > plannedAt || now - plannedAt > 4000);
     if (due) {
-      const [base, remote] = continuous ? stationPages(camera, sun, shift)
-        : visiblePages(camera, height, sun, shift, nasa.budget);
+      const [base, remote] = continuous ? stationPages(camera, sun, shift, small ? 6.5 : 9, studio)
+        : visiblePages(camera, height, sun, shift, nasa.budget, studio);
       local.request(base, continuous ? local.slots : local.budget);
       nasa.request(remote, continuous ? nasa.slots : nasa.budget);
       plannedAt = now;

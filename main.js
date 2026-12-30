@@ -534,7 +534,7 @@ function updateFlybyInfo(t) {
     velEl.textContent = Math.round(t.velKmh).toLocaleString();
   }
   if (countryEl) {
-    countryEl.textContent = t.country || t.nearest || '--';
+    countryEl.textContent = (t.country === 'Over Water' ? t.nearest : t.country) || t.country || '--';
   }
 }
 
