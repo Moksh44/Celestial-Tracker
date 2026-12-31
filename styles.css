@@ -1209,6 +1209,25 @@ body {
   animation: pulsarPulse 1.5s ease-in-out infinite;
 }
 
+/* Deep Space marker tap targets */
+.pulsar-marker,
+.blackhole-marker {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pulsar-marker::before,
+.blackhole-marker::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 48px);
+  height: max(100%, 48px);
+  transform: translate(-50%, -50%);
+}
+
 /* Cygnus X-1 Info Panel (Floating Horizon Hairline) */
 #bh-info-panel {
   position: fixed;

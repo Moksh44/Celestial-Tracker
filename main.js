@@ -18,9 +18,15 @@ const progressBarContainer = document.querySelector('.loading-bar-container');
 const mutedTextColor = 'rgba(232, 232, 232, 0.55)';
 
 let isDownloadingAssets = true;
+let apiReady = false;
+let orbitBatch = null;
+
+THREE.DefaultLoadingManager.onStart = function () {
+  isDownloadingAssets = true;
+};
 
 THREE.DefaultLoadingManager.onProgress = function (url, itemsLoaded, itemsTotal) {
-  if (progressBar && isDownloadingAssets) {
+  if (progressBar && isDownloadingAssets && apiReady) {
     progressBar.style.width = ((itemsLoaded / itemsTotal) * 100) + '%';
   }
   isDownloadingAssets = itemsLoaded < itemsTotal;
@@ -28,7 +34,7 @@ THREE.DefaultLoadingManager.onProgress = function (url, itemsLoaded, itemsTotal)
 
 THREE.DefaultLoadingManager.onLoad = function () {
   isDownloadingAssets = false;
-  if (progressBarContainer) {
+  if (progressBarContainer && apiReady) {
     progressBarContainer.style.display = 'none';
   }
 };
@@ -36,7 +42,6 @@ THREE.DefaultLoadingManager.onLoad = function () {
 const loadWatcher = setInterval(() => {
   const liveWidget = document.getElementById('live-widget');
   const isApioffline = liveWidget && liveWidget.classList.contains('inactive');
-  const isApiRebooting = liveWidget && liveWidget.classList.contains('rebooting');
 
   if (isApioffline) {
     clearInterval(loadWatcher);
@@ -76,12 +81,6 @@ const loadWatcher = setInterval(() => {
     return;
   }
 
-  if (!isDownloadingAssets && !allBodiesCreated && isApiRebooting) {
-    if (loadingText && loadingText.textContent !== "SERVER IS STARTING, PLEASE WAIT") {
-      loadingText.textContent = "SERVER IS STARTING, PLEASE WAIT";
-      loadingText.style.color = mutedTextColor;
-    }
-  }
 }, 100);
 
 // CONFIG
@@ -230,26 +229,49 @@ let fpsCheckSamples = 0;
 let fpsCheckAccum = 0;
 let fpsCheckDone = false;
 let badWindowCount = 0;
+let goodWindowCount = 0;
+let fpsSettleTime = 0;
 
+function resetFpsCheck() {
+  fpsCheckSamples = 0;
+  fpsCheckAccum = 0;
+  badWindowCount = 0;
+  goodWindowCount = 0;
+  fpsSettleTime = 0;
+}
 
 function checkRuntimePerformance(dt) {
-  if (fpsCheckDone || isDownloadingAssets) return;
+  if (fpsCheckDone || runtimeLowTier) return;
+
+  // Only measure the normal solar system view
+  if (isDownloadingAssets || !apiReady || document.hidden || isInDeepSpace || flyby.active || animT < 1 ||
+      document.getElementById('hyperspace-overlay')?.classList.contains('active')) {
+    resetFpsCheck();
+    return;
+  }
+  if (dt > 0.25) return;                               // one-off hitch
+  if (fpsSettleTime < 2) { fpsSettleTime += dt; return; } // settle after a pause
+
   fpsCheckAccum += dt;
   fpsCheckSamples++;
-  if (fpsCheckSamples >= 180) {
-    const avgDt = fpsCheckAccum / fpsCheckSamples;
-    if (avgDt > 0.028 && !runtimeLowTier) {
-      badWindowCount++;
-      if (badWindowCount >= 2) {
-        runtimeLowTier = true;
-        applyLowTierDowngrade();
-        fpsCheckDone = true;
-      }
-    } else {
-      badWindowCount = 0;
-    }
-    fpsCheckSamples = 0;
-    fpsCheckAccum = 0;
+  if (fpsCheckSamples < 180) return;
+
+  if (fpsCheckAccum / fpsCheckSamples > 0.028) {
+    badWindowCount++;
+    goodWindowCount = 0;
+  } else {
+    goodWindowCount++;
+    badWindowCount = 0;
+  }
+  fpsCheckSamples = 0;
+  fpsCheckAccum = 0;
+
+  if (badWindowCount >= 2) {
+    runtimeLowTier = true;
+    applyLowTierDowngrade();
+    fpsCheckDone = true;
+  } else if (goodWindowCount >= 2) {
+    fpsCheckDone = true;
   }
 }
 
@@ -289,36 +311,82 @@ const solarSystem = new THREE.Group();
 let hasSeenReboot = false;
 let lastSeenAliveOrRebooting = Date.now();
 
-async function fetchInitData(endpoint, maxRetries = 10) {
-  let attempts = 0;
+function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
 
-  while (attempts < maxRetries) {
-    attempts++;
+async function fetchInitData(endpoint, maxRetries = 6) {
+  for (let attempt = 1; ; attempt++) {
     try {
       const res = await fetch(`${API_URL}${endpoint}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       lastSeenAliveOrRebooting = Date.now();
-      if (res.ok) {
-        hasSeenReboot = false;
-        return await res.json();
-      }
-
-      if ([502, 503, 504].includes(res.status)) {
-        hasSeenReboot = true;
-        await new Promise(r => setTimeout(r, 1000));
-        continue;
-      }
-      throw new Error(`HTTP ${res.status}`);
+      return await res.json();
     } catch (err) {
-      const isHardOffline = !err.message.includes('HTTP');
-      if (isHardOffline && !hasSeenReboot) throw err;
-      if (attempts >= maxRetries) {
-        console.error(`Max retries (${maxRetries}) reached for ${endpoint}`);
-        throw err;
-      }
-      if (Date.now() - lastSeenAliveOrRebooting > 5000) throw err;
-      await new Promise(r => setTimeout(r, 1000));
+      if (attempt >= maxRetries) throw err;
+      await sleep(Math.min(1000 * 2 ** (attempt - 1), 10000));
     }
   }
+}
+
+// Wait until Render has woken up before requesting any data
+async function waitForApi() {
+  const started = Date.now();
+  let delay = 2000;
+  const slowTimer = setTimeout(() => {
+    if (!apiReady && loadingText) {
+      loadingText.textContent = 'SERVER IS STARTING, PLEASE WAIT';
+    }
+  }, 3000);
+
+  while (true) {
+    try {
+      const res = await fetch(`${API_URL}/api/health`, { signal: AbortSignal.timeout(30000) });
+      if (res.ok) break;
+    } catch (err) {}
+
+    if (Date.now() - started > 120000) {
+      setLiveState('inactive');
+    } else if (loadingText) {
+      loadingText.textContent = 'SERVER IS STARTING, PLEASE WAIT';
+    }
+    await sleep(delay);
+    delay = Math.min(delay * 2, 8000);
+  }
+
+  clearTimeout(slowTimer);
+
+  if (document.getElementById('live-widget')?.classList.contains('inactive')) {
+    setLiveState('rebooting');
+    return false;
+  }
+  apiReady = true;
+  if (loadingText) loadingText.textContent = 'LOADING ENVIRONMENT';
+  return true;
+}
+
+async function startData() {
+  if (!(await waitForApi())) return;
+
+  try {
+    orbitBatch = await fetchInitData('/api/orbits/batch');
+  } catch (err) {
+    console.warn('Orbit batch failed:', err.message);
+    setLiveState('inactive');
+    setTimeout(startData, 10000);
+    return;
+  }
+
+  addBody('mercury', 0xaaaaaa, 0.15);
+  addBody('venus', 0xffcc00, 0.25);
+  addBody('earth', 0x2233ff, 0.25);
+  addBody('mars', 0xff3300, 0.18);
+  addBody('jupiter', 0xd2b48c, 0.8, 2);
+  addBody('saturn', 0xf4d03f, 0.7, 2.5);
+  addBody('uranus', 0x73c6b6, 0.6, 4);
+  addBody('neptune', 0x2e86c1, 0.6, 4);
+  addMoon();
+  updateAllTelemetry();
 }
 
 scene.add(solarSystem);
@@ -729,7 +797,7 @@ function exitDeepSpaceMode() {
   transitionDuration = 0.9;
 
   const dsBtn = document.getElementById('btn-deep-space-toggle');
-  if (dsBtn) dsBtn.style.display = 'block';
+  if (dsBtn) dsBtn.style.display = uiVisible ? '' : 'none';
 
   isInDeepSpace = false;
 
@@ -1876,8 +1944,7 @@ async function addMoon() {
 
   const earthMesh = planetMeshes['earth'];
   if (!earthMesh) {
-    console.warn("⚠️ Earth not ready yet, retrying Moon load in 1 second...");
-    setTimeout(addMoon, 1000);
+    console.warn('Earth missing. Moon skipped.');
     return;
   }
 
@@ -2192,7 +2259,7 @@ function updateRingShadowUniforms(name) {
 
 async function addBody(name, colorHex, size, extraScale = 1) {
   try {
-    const pathData = await fetchInitData(`/api/orbit/${name}`);
+    const pathData = orbitBatch[name];
     const positions = [];
 
     pathData.points.forEach(p => {
@@ -2752,6 +2819,8 @@ function applyLightingMode(modeName) {
   }
 }
 
+let telemetryDelay = 1000;
+
 async function updateAllTelemetry() {
   try {
     const res = await fetch(`${API_URL}/api/telemetry/batch`);
@@ -2851,9 +2920,11 @@ async function updateAllTelemetry() {
     hasSeenReboot = false;
     everSucceeded = true;
     setLiveState('active');
+    telemetryDelay = 1000;
 
   } catch (err) {
     const now = Date.now();
+    telemetryDelay = Math.min(telemetryDelay * 2, 30000);
     const isHardOffline = !err.message.includes('HTTP');
 
     if (!isHardOffline) {
@@ -2861,32 +2932,17 @@ async function updateAllTelemetry() {
       lastSeenAliveOrRebooting = now;
     }
 
-    if (isHardOffline && !hasSeenReboot && !everSucceeded) {
+    if (now - lastSeenAliveOrRebooting > 10000) {
       setLiveState('inactive');
     } else {
-      if (now - lastSeenAliveOrRebooting > 5000) {
-        setLiveState('inactive');
-      } else {
-        setLiveState('rebooting');
-      }
+      setLiveState('rebooting');
     }
   }
 
-  setTimeout(updateAllTelemetry, 1000);
+  setTimeout(updateAllTelemetry, telemetryDelay);
 }
 
-
-// Inner planets: Standard scale
-addBody('mercury', 0xaaaaaa, 0.15);
-addBody('venus', 0xffcc00, 0.25);
-addBody('earth', 0x2233ff, 0.25);
-addBody('mars', 0xff3300, 0.18);
-addBody('jupiter', 0xd2b48c, 0.8, 2);
-addBody('saturn', 0xf4d03f, 0.7, 2.5);
-addBody('uranus', 0x73c6b6, 0.6, 4);
-addBody('neptune', 0x2e86c1, 0.6, 4);
-addMoon();
-updateAllTelemetry();
+startData();
 
 applyLightingMode(currentLightingMode);
 
@@ -3350,6 +3406,52 @@ async function createStars() {
 
 }
 
+function openDeepSpace(enterMode) {
+  if (isInDeepSpace || flyby.active) return;
+  const wasInspecting = isInspecting;
+
+  if (wasInspecting) {
+    // Reset the dashboard now, so hideDashboard() starts no animation
+    document.getElementById('dashboard-maximized')?.classList.remove('closing');
+    document.getElementById('dashboard-minimized')?.classList.remove('closing');
+    dashboardState = 'hidden';
+    if (dashboardEl) dashboardEl.className = 'dashboard-hidden';
+    exitInspect();
+  }
+
+  triggerHyperspaceJump();
+  enterMode();
+
+  if (wasInspecting) {
+    // Return to the view from before inspecting
+    deepSpaceCamPos.copy(prevCamPos);
+    deepSpaceCamTarget.copy(prevTarget);
+  }
+}
+
+function bindDeepMarker(el, enterMode) {
+  let pointerId = null, startX = 0, startY = 0;
+
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    pointerId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    el.setPointerCapture(e.pointerId);
+  });
+
+  el.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== pointerId) return;
+    e.stopPropagation();
+    pointerId = null;
+    if (Math.hypot(e.clientX - startX, e.clientY - startY) > 20) return;
+    openDeepSpace(enterMode);
+  });
+
+  el.addEventListener('pointercancel', () => { pointerId = null; });
+}
 
 function createPulsarMarker() {
   if (!markerContainer) return;
@@ -3366,15 +3468,7 @@ function createPulsarMarker() {
   el.style.pointerEvents = 'auto';
   el.style.zIndex = '1000';
 
-  el.addEventListener('click', (e) => {
-    e.stopPropagation();
-
-    if (isInspecting) return;
-
-    triggerHyperspaceJump();
-
-    enterDeepSpaceMode();
-  });
+  bindDeepMarker(el, enterDeepSpaceMode);
 
   markerContainer.appendChild(el);
   el.style.left = '0px';
@@ -3395,12 +3489,7 @@ function createBlackHoleMarker() {
   el.style.cursor = 'pointer';
   el.style.pointerEvents = 'auto';
   el.style.zIndex = '1000';
-  el.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (isInspecting) return;
-    triggerHyperspaceJump();
-    enterBlackHoleMode();
-  });
+  bindDeepMarker(el, enterBlackHoleMode);
   markerContainer.appendChild(el);
   el.style.left = '0px';
   el.style.top = '0px';
