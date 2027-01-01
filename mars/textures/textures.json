@@ -1,0 +1,39 @@
+{
+  "updatedUtc": "2027-01-01T10:51:20+00:00",
+  "assets": {
+    "albedo": {
+      "source": "Solar System Scope 8K Mars, solarsystemscope.com",
+      "url": "https://www.solarsystemscope.com/textures/download/8k_mars.jpg",
+      "license": "CC BY 4.0, Solar System Scope",
+      "sourceSize": [
+        8192,
+        4096
+      ],
+      "sha256": "70e3735f492cb422445fc9670904c6dc50b808aca3f1370950111dfa5900f5df"
+    },
+    "normal": {
+      "source": "NASA MGS MOLA MEGDR, 16 px/deg",
+      "url": "https://pds-geosciences.wustl.edu/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg016/megt90n000eb.img",
+      "license": "public domain, NASA / PDS Geosciences Node",
+      "sourceSize": [
+        5760,
+        2880
+      ],
+      "exaggeration": 6.0,
+      "leftEdgeLongitude": -180,
+      "summit": {
+        "lat": 17.34,
+        "lon": 226.97,
+        "metres": 21171
+      },
+      "sha256": "ae60d7d5420dc7717e7e80c44d59b2be0c1b0f8a9a2b6b8c95b973f7bea1f69b"
+    },
+    "stars": {
+      "source": "Yale Bright Star Catalogue, 5th ed.",
+      "url": "http://tdc-www.harvard.edu/catalogs/ybsc5.gz",
+      "count": 9096,
+      "bytesPerStar": 6,
+      "sha256": "aa89d8720ecb7bbb8368eb14f911ba73f5d46c7b5415afe10763e7086c3a1bf5"
+    }
+  }
+}

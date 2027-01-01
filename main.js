@@ -9,6 +9,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { attachRealisticEarth } from './earth/js/realisticEarth.js';
 import { attachRealisticMercury } from './mercury/js/realisticMercury.js';
 import { attachRealisticVenus } from './venus/js/realisticVenus.js';
+import { attachRealisticMars } from './mars/js/realisiticMars.js';
 
 const loadingScreen = document.getElementById('loading-screen');
 const progressBar = document.getElementById('loading-progress');
@@ -286,6 +287,7 @@ const earthDetEl = document.getElementById('info-earth-detail');
 let _lastAltUpdate = 0;
 let mercuryVisuals = null;
 let venusVisuals = null;
+let marsVisuals = null;
 
 const PLANET_SPIN_RATES = {
   mercury: (6.1385025 * Math.PI / 180) / 86400,
@@ -499,7 +501,7 @@ function enterInspect(targetMesh) {
   updatePinButtonState();
 
 
-  if (bodyName === 'earth' || bodyName === 'mercury' || bodyName === 'venus') {
+    if (bodyName === 'earth' || bodyName === 'mercury' || bodyName === 'venus' || bodyName === 'mars') {
     inspectRadius = targetMesh.userData.currentVisualScale;
     controls.minDistance = inspectRadius * EARTH_MIN_DIST_R;
   } else {
@@ -1421,7 +1423,7 @@ function updateDashboardInfo(name, data) {
   }
 
 
-  if (name === 'mercury' || name === 'venus') {
+    if (name === 'mercury' || name === 'venus' || name === 'mars') {
     document.getElementById('row-altitude').style.display = 'block';
     document.getElementById('row-detail').style.display = 'block';
   }
@@ -2305,7 +2307,7 @@ async function addBody(name, colorHex, size, extraScale = 1) {
       emissiveIntensity: 0
     });
 
-    if (name !== 'earth' && name !== 'mercury' && name !== 'venus') {
+        if (name !== 'earth' && name !== 'mercury' && name !== 'venus' && name !== 'mars') {
       textureLoader.load(
         `${ASSET_BASE}/textures/${name}.jpg`,
         (tex) => {
@@ -2390,6 +2392,24 @@ async function addBody(name, colorHex, size, extraScale = 1) {
         .catch(err => {
           console.warn('Realistic Venus failed, keeping basic Venus:', err);
           textureLoader.load(`${ASSET_BASE}/textures/venus.jpg`, tex => {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            const mat = planetMesh.userData.standardMat || planetMesh.material;
+            mat.map = tex;
+            mat.needsUpdate = true;
+          });
+        });
+    }
+
+      if (name === 'mars') {
+      attachRealisticMars(planetMesh, { renderer, isLowTier, lightingMode: currentLightingMode })
+        .then(api => {
+          marsVisuals = api;
+          window.marsVisuals = api;
+          api.setLightingMode(currentLightingMode);
+        })
+        .catch(err => {
+          console.warn('Realistic Mars failed, keeping basic Mars:', err);
+          textureLoader.load(`${ASSET_BASE}/textures/mars.jpg`, tex => {
             tex.colorSpace = THREE.SRGBColorSpace;
             const mat = planetMesh.userData.standardMat || planetMesh.material;
             mat.map = tex;
@@ -2760,6 +2780,7 @@ function applyLightingMode(modeName) {
   mercuryVisuals?.setLightingMode(modeName);
   venusVisuals?.setLightingMode(modeName);
   earthVisuals?.setLightingMode(modeName);
+  marsVisuals?.setLightingMode(modeName);
 
   const allMeshes = [...Object.values(planetMeshes)];
   if (moonMesh) allMeshes.push(moonMesh);
@@ -3226,7 +3247,8 @@ function animate() {
   const inspectedName = isInspecting ? inspectTarget?.userData?.name : null;
   const inspectedVisuals = inspectedName === 'earth' ? earthVisuals
     : inspectedName === 'mercury' ? mercuryVisuals 
-    : inspectedName === 'venus' ? venusVisuals : null;
+    : inspectedName === 'venus' ? venusVisuals
+    : inspectedName === 'mars' ? marsVisuals : null;
   if (inspectedVisuals) {
     const dR = camera.position.distanceTo(controls.target) / inspectRadius;
     controls.rotateSpeed = THREE.MathUtils.clamp(0.34 * (dR - 1), 0.07, 1.0);
@@ -3250,6 +3272,7 @@ function animate() {
   mercuryVisuals?.update(camera);
   venusVisuals?.update(camera);
   earthVisuals?.update(camera);
+  marsVisuals?.update(camera);
 
   const t = performance.now();
   if (inspectedVisuals && t - _lastAltUpdate > 100) {

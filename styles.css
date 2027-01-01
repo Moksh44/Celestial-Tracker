@@ -1367,6 +1367,7 @@ body {
   flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
 }
 
 .flyby-stat {
@@ -1376,6 +1377,7 @@ body {
   padding: 0 clamp(5px, 1.6vw, 22px);
   position: relative;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 /* Vertical divider only between items */
@@ -1414,8 +1416,12 @@ body {
   margin-left: 2px;
 }
 
+.flyby-stat-over {
+  flex-shrink: 1;
+}
+
 .flyby-stat-over .flyby-stat-value {
-  max-width: clamp(64px, 15vw, 210px);
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
