@@ -87,33 +87,6 @@ const loadWatcher = setInterval(() => {
 // CONFIG
 const SCENE_SCALE = 100;
 
-// SIZE PRESETS
-const SIZE_PRESETS = {
-  preset1: {
-    mercury: { size: 0.15, extraScale: 1 },
-    venus: { size: 0.25, extraScale: 1 },
-    earth: { size: 0.25, extraScale: 1 },
-    mars: { size: 0.18, extraScale: 1 },
-    jupiter: { size: 0.8, extraScale: 2 },
-    saturn: { size: 0.7, extraScale: 2.5 },
-    uranus: { size: 0.6, extraScale: 4 },
-    neptune: { size: 0.6, extraScale: 4 }
-  },
-
-  preset2: {
-    mercury: { size: 0.08, extraScale: 1 },
-    venus: { size: 0.19, extraScale: 1 },
-    earth: { size: 0.2, extraScale: 1 },
-    mars: { size: 0.11, extraScale: 1 },
-    jupiter: { size: 2.2, extraScale: 1 },
-    saturn: { size: 1.8, extraScale: 1 },
-    uranus: { size: 0.8, extraScale: 1 },
-    neptune: { size: 0.77, extraScale: 1 }
-  }
-};
-
-let currentPreset = 'preset1';
-
 // LIGHTING PRESETS
 const LIGHTING_PRESETS = {
   realistic: {
@@ -379,14 +352,14 @@ async function startData() {
     return;
   }
 
-  addBody('mercury', 0xaaaaaa, 0.15);
-  addBody('venus', 0xffcc00, 0.25);
-  addBody('earth', 0x2233ff, 0.25);
-  addBody('mars', 0xff3300, 0.18);
-  addBody('jupiter', 0xd2b48c, 0.8, 2);
-  addBody('saturn', 0xf4d03f, 0.7, 2.5);
-  addBody('uranus', 0x73c6b6, 0.6, 4);
-  addBody('neptune', 0x2e86c1, 0.6, 4);
+  addBody('mercury', 0xaaaaaa, 0.08);
+  addBody('venus', 0xffcc00, 0.19);
+  addBody('earth', 0x2233ff, 0.2);
+  addBody('mars', 0xff3300, 0.11);
+  addBody('jupiter', 0xd2b48c, 2.2);
+  addBody('saturn', 0xf4d03f, 1.8);
+  addBody('uranus', 0x73c6b6, 0.8);
+  addBody('neptune', 0x2e86c1, 0.77);
   addMoon();
   updateAllTelemetry();
 }
@@ -2259,7 +2232,7 @@ function updateRingShadowUniforms(name) {
 }
 
 
-async function addBody(name, colorHex, size, extraScale = 1) {
+async function addBody(name, colorHex, size) {
   try {
     const pathData = orbitBatch[name];
     const positions = [];
@@ -2292,7 +2265,7 @@ async function addBody(name, colorHex, size, extraScale = 1) {
     orbitLine.userData.aphelionPos = toScene(pathData.aphelion);
     orbitLine.userData.planetName = name;
 
-    const VISUAL_SCALE = 20 * extraScale;
+    const VISUAL_SCALE = 20;
 
     const segments = isLowTier ? 32 : 64;
     const planetGeo = new THREE.SphereGeometry(size * VISUAL_SCALE, segments, segments);
@@ -2331,9 +2304,7 @@ async function addBody(name, colorHex, size, extraScale = 1) {
     planetMesh.userData = { name, orbit: orbitLine };
     pickables.push(planetMesh);
 
-    planetMesh.userData.baseSize = size;
-    planetMesh.userData.baseExtraScale = extraScale;
-    planetMesh.userData.currentVisualScale = size * 20 * extraScale;
+    planetMesh.userData.currentVisualScale = size * VISUAL_SCALE;
 
 
     if (name === 'earth') {
@@ -2744,32 +2715,6 @@ async function addBody(name, colorHex, size, extraScale = 1) {
   } catch (err) {
     console.warn(` Failed to load "${name}":`, err.message);
   }
-}
-
-function applySizePreset(presetName) {
-  if (!SIZE_PRESETS[presetName]) {
-    console.error(`Preset "${presetName}" not found!`);
-    return;
-  }
-
-  const preset = SIZE_PRESETS[presetName];
-  currentPreset = presetName;
-
-  for (const [planetName, planetMesh] of Object.entries(planetMeshes)) {
-    if (!preset[planetName]) continue;
-
-    const { size, extraScale } = preset[planetName];
-    const VISUAL_SCALE = 20 * extraScale;
-    const newRadius = size * VISUAL_SCALE;
-
-    const currentRadius = planetMesh.geometry.parameters.radius;
-    const scaleFactor = newRadius / currentRadius;
-
-    planetMesh.scale.setScalar(scaleFactor);
-
-    planetMesh.userData.currentVisualScale = newRadius;
-  }
-
 }
 
 function applyLightingMode(modeName) {
@@ -3545,14 +3490,11 @@ const toolbarContainer = document.getElementById('toolbar-container');
 
 const btnB1 = document.getElementById('btn-b1');
 const popoverB1 = document.getElementById('popover-b1');
-const btnB2 = document.getElementById('btn-b2');
-const popoverB2 = document.getElementById('popover-b2');
 const btnB3 = document.getElementById('btn-b3');
 const popoverB3 = document.getElementById('popover-b3');
 
 function closeAllPopovers() {
   if (popoverB1) { popoverB1.classList.add('hidden'); btnB1.classList.remove('active'); }
-  if (popoverB2) { popoverB2.classList.add('hidden'); btnB2.classList.remove('active'); }
   if (popoverB3) { popoverB3.classList.add('hidden'); btnB3.classList.remove('active'); }
 }
 
@@ -3589,16 +3531,14 @@ if (menuTriggerBtn && toolbarTray) {
   };
 
   setupBoxToggle(btnB1, popoverB1);
-  setupBoxToggle(btnB2, popoverB2);
   setupBoxToggle(btnB3, popoverB3);
 
   document.addEventListener('click', (e) => {
     if (popoverB1 && popoverB1.contains(e.target)) return;
-    if (popoverB2 && popoverB2.contains(e.target)) return;
     if (popoverB3 && popoverB3.contains(e.target)) return;
 
     if (toolbarContainer && toolbarContainer.contains(e.target)) {
-      if (e.target !== btnB1 && e.target !== btnB2 && e.target !== btnB3) {
+      if (e.target !== btnB1 && e.target !== btnB3) {
         closeAllPopovers();
       }
       return;
@@ -3730,25 +3670,6 @@ if (toggleApsisBtn) {
   toggleApsisBtn.addEventListener('click', () => {
     apsisEnabled = !apsisEnabled;
     toggleApsisBtn.classList.toggle('active', apsisEnabled);
-  });
-}
-
-const preset1Btn = document.getElementById('preset1-btn');
-const preset2Btn = document.getElementById('preset2-btn');
-
-if (preset1Btn && preset2Btn) {
-  preset1Btn.addEventListener('click', () => {
-    applySizePreset('preset1');
-
-    preset1Btn.classList.add('active');
-    preset2Btn.classList.remove('active');
-  });
-
-  preset2Btn.addEventListener('click', () => {
-    applySizePreset('preset2');
-
-    preset2Btn.classList.add('active');
-    preset1Btn.classList.remove('active');
   });
 }
 

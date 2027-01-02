@@ -93,7 +93,7 @@ export function adaptShaders() {
   vec3 yd = marsTone(mix(hdr, cloud.rgb, cloud.a));
   yd = max(yd, albedo * uNightFill);   // ENHANCED mode night floor
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-  yd = pow(max(pow(yd, vec3(1.0 / 2.2)) + noise / 255.0, 0.0), vec3(2.2));   // anti-banding
+  yd = pow(clamp(pow(yd, vec3(1.0 / 2.2)) + noise / 255.0, 0.0, 0.9995), vec3(2.2));   // anti-banding
   gl_FragColor = vec4(yd / (1.0 - yd), 0.0);   // alpha 0 = no tracker bloom`);
 
   // Thin ring of cloud that sticks out past the disc
@@ -102,8 +102,8 @@ export function adaptShaders() {
   void main() {
     #include <logdepthbuf_fragment>
     vec3 rd = normalize(vWorldPos - uCamLocal);
-    if (length(cross(uCamLocal, rd)) < 1.0) discard;   // the disc already has its clouds
     float pixel = max(length(dFdx(vWorldPos)), length(dFdy(vWorldPos)));
+    if (length(cross(uCamLocal, rd)) < 1.0) discard;   // the disc already has its clouds
     vec4 cloud = marsCloud(normalize(vWorldPos), pixel, -rd);
     vec3 yd = marsTone(cloud.rgb * cloud.a);
     gl_FragColor = vec4(yd / (1.0 - yd), cloud.a);
@@ -112,11 +112,11 @@ export function adaptShaders() {
   // Atmosphere: cross products keep float precision when the camera is far away
   let a = swap(SH.atmosphereFragment, 'cameraPosition - ray * dot(cameraPosition, ray)', 'cross(ray, cross(uCamLocal, ray))');
   a = swap(a, 'cameraPosition', 'uCamLocal');
-  a = swap(a, 'void main() {', 'void main() {\n  #include <logdepthbuf_fragment>');
+  a = swap(a, 'void main() {', 'uniform float uAtmoFade;\nvoid main() {\n  #include <logdepthbuf_fragment>');
   a = swap(a, 'float c = dot(ray, uSunDir);', 'float c = mix(dot(ray, uSunDir), -1.0, uStudio);');
   a = swap(a, 'dot(S, uSunDir) / radius', 'mix(dot(S, uSunDir) / radius, 1.0, uStudio)');
   a = swap(a, 'gl_FragColor = vec4(light * uSunIntensity, opacity) * uAtmoOn;',
-    'vec3 yd = marsTone(light * uSunIntensity * uAtmoOn);\n  gl_FragColor = vec4(yd / (1.0 - yd), opacity * uAtmoOn);');
+    'vec3 yd = marsTone(light * uSunIntensity * uAtmoOn * uAtmoFade);\n  gl_FragColor = vec4(yd / (1.0 - yd), opacity * uAtmoOn * uAtmoFade);');
 
   return {
     vertex: /* glsl */ `
@@ -196,7 +196,7 @@ export async function attachRealisticMars(mesh, { renderer, isLowTier = false, l
     uNormalStrength: { value: 0.55 },
   });
   const cloudMat = make(code.clouds, {}, overlay);
-  const atmoMat = make(code.atmosphere, { uAtmoRadius: { value: ATMOSPHERE_RADIUS } }, { ...overlay, side: THREE.BackSide });
+  const atmoMat = make(code.atmosphere, { uAtmoRadius: { value: ATMOSPHERE_RADIUS }, uAtmoFade: { value: 1 } }, { ...overlay, side: THREE.BackSide });
 
   const geometries = ([w, h], [sw, sh]) => [
     new THREE.SphereGeometry(1, w, h),
@@ -234,6 +234,7 @@ export async function attachRealisticMars(mesh, { renderer, isLowTier = false, l
   const localCam = new THREE.PerspectiveCamera(); // camera in Mars's frame, units of R
   let timeMode = 'live', simMs = Date.now(), detailOn = true, altKm = 1e9, last = performance.now();
   let cloudsTarget = 1, atmoTarget = 1;
+  let atmoFade = [45, 140];
 
   function setLightingMode(name) {
     const m = LIGHTING[name]; if (!m) return;
@@ -284,7 +285,10 @@ export async function attachRealisticMars(mesh, { renderer, isLowTier = false, l
     fade(shared.uCloudsOn, cloudsTarget, dt / FADE_SECONDS);
     fade(shared.uAtmoOn, atmoTarget, dt / FADE_SECONDS);
     clouds.visible = shared.uCloudsOn.value > 0;
-    atmosphere.visible = shared.uAtmoOn.value > 0;
+    const pxRadius = (renderer.domElement.clientHeight * 0.5 / Math.tan(camera.fov * DEG * 0.5)) / distR;
+    const glow = THREE.MathUtils.smoothstep(pxRadius, atmoFade[0], atmoFade[1]);
+    atmoMat.uniforms.uAtmoFade.value = glow;
+    atmosphere.visible = shared.uAtmoOn.value > 0 && glow > 0;
 
     // 4. NASA Trek streaming, in Mars's frame
     inv.multiply(camera.matrixWorld);
@@ -301,6 +305,7 @@ export async function attachRealisticMars(mesh, { renderer, isLowTier = false, l
     /* code-only toggles */
     setAtmosphere(on) { atmoTarget = on ? 1 : 0; },
     setClouds(on) { cloudsTarget = on ? 1 : 0; },
+    setAtmosphereFade(gone, full) { atmoFade = [gone, full]; },
     setDetailStreaming(on) { detailOn = !!on; },
     /* future time controls (positions for that time must come from your API) */
     setTimeMode(m) { timeMode = m === 'simulated' ? 'simulated' : 'live'; },
